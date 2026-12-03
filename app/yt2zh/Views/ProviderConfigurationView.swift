@@ -5,10 +5,8 @@ import AppKit
 struct ProviderConfigurationView: View {
     @Binding var configuration: ProviderServiceConfig
     @Binding var alignmentSetupPending: Bool
-    @Binding var audioSetupPending: Bool
     var activeRoles: [InferenceRole] = InferenceRole.allCases
     var showsAlignment = true
-    @State private var audioSetup = ManagedAudioSetupState()
     @State private var expanded = false
 
     var body: some View {
@@ -16,15 +14,9 @@ struct ProviderConfigurationView: View {
             ForEach(activeRoles) { role in
                 Section {
 
-                    if ManagedAudioConfiguration.supports(role) {
-                        ManagedAudioRoleEditor(role: role, configuration: $configuration,
-                            setupPending: Binding(get: { role == .asr ? audioSetup.asrPending : audioSetup.ttsPending },
-                                set: { audioSetup.setPending($0, for: role); publishAudioReadiness() }))
-                    } else {
-                        ProviderRoleEditor(role: role, configuration: $configuration)
-                    }
+                    BuiltInRoleEditor(role: role, configuration: $configuration)
                 } header: {
-                    Label(role.displayName, systemImage: roleSymbol(role))
+                    Label(role.displayName, systemImage: role.symbol)
                 }
             }
             if showsAlignment {
@@ -32,13 +24,11 @@ struct ProviderConfigurationView: View {
                     ProviderAlignmentEditor(configuration: $configuration, setupPending: $alignmentSetupPending)
                 }
             }
-            DisclosureGroup("服务地址与能力声明", isExpanded: $expanded) {
+            DisclosureGroup("高级：外部服务与能力声明", isExpanded: $expanded) {
                 ForEach($configuration.providers) { $profile in
-                    if profile.id == ManagedAudioConfiguration.providerID {
-                        Label("本机语音 · 由 App 按需运行", systemImage: "waveform")
+                    if profile.dialect.isBuiltIn {
+                        Label(profile.displayName, systemImage: "cpu")
                             .font(.callout)
-                        Text("识别与配音各自绑定已检查的模型目录；不使用外部服务地址或密钥。")
-                            .font(.caption).foregroundStyle(.secondary)
                     } else if profile.id == ManagedAlignmentConfiguration.providerID {
                         Label("本机字幕对齐 · 由 App 按需启动", systemImage: "text.word.spacing")
                             .font(.callout)
@@ -50,7 +40,7 @@ struct ProviderConfigurationView: View {
                     Button("移除此服务") {
                         let identifier = profile.id
                         configuration.providers.removeAll { $0.id == identifier }
-                    }.disabled(InferenceRole.allCases.contains { configuration.roles[$0]?.providerID == profile.id }
+                    }.disabled(profile.dialect.isBuiltIn || InferenceRole.allCases.contains { configuration.roles[$0]?.providerID == profile.id }
                         || configuration.alignment?.providerID == profile.id)
                     Divider()
                 }
@@ -71,22 +61,6 @@ struct ProviderConfigurationView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear(perform: publishAudioReadiness)
-        .onChange(of: activeRoles) { _, _ in publishAudioReadiness() }
-    }
-
-    private func roleSymbol(_ role: InferenceRole) -> String {
-        switch role {
-        case .asr: "waveform"
-        case .translate: "character.bubble"
-        case .rewrite: "text.badge.minus"
-        case .tts: "speaker.wave.2"
-        }
-    }
-
-    private func publishAudioReadiness() {
-        audioSetupPending = (activeRoles.contains(.asr) && audioSetup.asrPending)
-            || (activeRoles.contains(.tts) && audioSetup.ttsPending)
     }
 }
 
@@ -162,7 +136,7 @@ private struct ProviderAlignmentEditor: View {
                 }
             } else if choice == "external", configuration.alignment != nil {
                 Picker("对齐服务", selection: field(\.providerID)) {
-                    ForEach(configuration.providers.filter { $0.id != ManagedAlignmentConfiguration.providerID && $0.dialect != .managedMLXAudio }) { profile in
+                    ForEach(configuration.providers.filter { $0.id != ManagedAlignmentConfiguration.providerID && !$0.dialect.isBuiltIn }) { profile in
                         Text(profile.displayName).tag(profile.id)
                     }
                 }.accessibilityIdentifier("newJob.alignment.provider")
@@ -261,12 +235,12 @@ private struct ProviderAlignmentEditor: View {
                 guard inspectionID == id, choice == "managed", connection == store.connectionIdentity,
                       modelPath == path else { return }
                 if report.usable {
-                    var checked = try ManagedAlignmentConfiguration.applying(report, to: configuration)
+                    var checked = try ManagedAlignmentConfiguration.bindingDraft(report, to: configuration)
                     if configuration.alignment == nil {
                         checked.alignment?.sourceLanguage = preservedSourceLanguage
                         if hasPreviousAlignment { checked.alignment?.resolutionPolicy = preservedResolutionPolicy }
                     }
-                    try checked.validate()
+                    try checked.alignment?.validate()
                     configuration = checked
                     // Keep the draft and accepted binding equal so the onChange
                     // handler cannot invalidate the just-inspected model.
@@ -294,15 +268,6 @@ struct ProviderRoleEditor: View {
     @Binding var configuration: ProviderServiceConfig
     @State private var advanced = false
 
-    private var enabled: Binding<Bool> {
-        Binding(get: { configuration.roles[role] != nil }, set: { value in
-            if !value { configuration.roles[role] = nil }
-            else if configuration.roles[role] == nil {
-                configuration.roles[role] = ProviderRoleBinding(providerID: configuration.roles.translate.providerID,
-                    modelID: configuration.roles.translate.modelID, temperature: 0.3)
-            }
-        })
-    }
     private var binding: ProviderRoleBinding? { configuration.roles[role] }
     private var canAddMLXServe: Bool {
         role != .tts && configuration.providers.count < 16
@@ -331,12 +296,11 @@ struct ProviderRoleEditor: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if role == .rewrite { Toggle("配音过长时尝试改写", isOn: enabled) }
             if binding != nil {
                 Picker("服务", selection: providerSelection) {
                     Text("请选择外部服务").tag("")
                     ForEach(configuration.providers.filter { $0.id != ManagedAlignmentConfiguration.providerID
-                        && $0.dialect != .managedMLXAudio && $0.capabilities.state(for: role) != .unsupported
+                        && !$0.dialect.isBuiltIn && $0.capabilities.state(for: role) != .unsupported
                         && (role != .tts || $0.dialect != .mlxServe)
                         && (!ManagedAudioConfiguration.supports(role) || $0.dialect != .lmstudio) }) { profile in
                         Text(profile.name.isEmpty ? profile.dialect.displayName : profile.name).tag(profile.id)
@@ -452,7 +416,7 @@ private struct ProviderProfileEditor: View {
             TextField("服务名称", text: $profile.name)
             HStack {
                 Picker("协议", selection: $profile.dialect) {
-                    ForEach(ProviderDialect.allCases.filter { $0 != .managedMLXAudio }, id: \.self) { value in Text(value.displayName).tag(value) }
+                    ForEach(ProviderDialect.allCases.filter { !$0.isBuiltIn }, id: \.self) { value in Text(value.displayName).tag(value) }
                 }
                 if profile.dialect == .mlxServe {
                     Text("本机").foregroundStyle(.secondary)

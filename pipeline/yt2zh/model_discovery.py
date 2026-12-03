@@ -89,13 +89,19 @@ def _known_roots(role):
 
 def candidates(role):
     """Probe exact repository paths and the selected Hub revision, never walk a home directory."""
-    name = MODEL_NAMES[role]
+    if role in {"translate", "rewrite"}:
+        family = "Index-Translate-9B" if role == "translate" else "Index-Homura-9B"
+        repositories = [("IndexTeam", family + "-oQ4"), ("mlx-community", family + "-MLX-mxfp8"),
+                        ("IndexTeam", family)]
+    else:
+        repositories = [("mlx-community", MODEL_NAMES[role])]
     seen = set()
     for origin, root in _known_roots(role):
-        for path in (root / "mlx-community" / name, root / name):
-            if path not in seen:
-                seen.add(path)
-                yield origin, path
+        for owner, name in repositories:
+            for path in (root / owner / name, root / name):
+                if path not in seen:
+                    seen.add(path)
+                    yield origin, path
     hf_home = _directory(os.getenv("HF_HOME")) or Path.home() / ".cache/huggingface"
     unsloth_home = _directory(os.getenv("UNSLOTH_HOME")) or Path.home() / ".unsloth"
     studio = _directory(os.getenv("UNSLOTH_STUDIO_HOME")) or unsloth_home / "studio"
@@ -108,13 +114,14 @@ def candidates(role):
     for origin, root in hubs:
         if root is None:
             continue
-        repo = root / ("models--mlx-community--" + name)
-        revision = _small_file(repo / "refs/main", 128).strip()
-        if re.fullmatch(rb"[0-9a-f]{40}", revision):
-            path = repo / "snapshots" / revision.decode("ascii")
-            if path not in seen:
-                seen.add(path)
-                yield origin, path
+        for owner, name in repositories:
+            repo = root / f"models--{owner}--{name}"
+            revision = _small_file(repo / "refs/main", 128).strip()
+            if re.fullmatch(rb"[0-9a-f]{40}", revision):
+                path = repo / "snapshots" / revision.decode("ascii")
+                if path not in seen:
+                    seen.add(path)
+                    yield origin, path
 
 
 def find_installed(role, inspect):

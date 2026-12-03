@@ -5,6 +5,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import hashlib
 
+NATIVE_GLOSSARY_CANDIDATES = 64
 SUMMARY_CHARACTER_LIMIT = 12_000
 LAYERED_CHARACTER_LIMIT = 6_000
 LAYERED_MERGE_FAN_IN = 3

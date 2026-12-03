@@ -60,3 +60,145 @@ struct ServiceModelField: View {
         }
     }
 }
+
+extension InferenceRole {
+    var modelName: String {
+        switch self {
+        case .asr: "Qwen3-ASR 1.7B"
+        case .translate: "Index-Translate 9B"
+        case .rewrite: "Index-Homura 9B"
+        case .tts: "Qwen3-TTS Base 1.7B"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .asr: "waveform"
+        case .translate: "character.bubble"
+        case .rewrite: "text.badge.minus"
+        case .tts: "speaker.wave.2"
+        }
+    }
+    var downloadRepository: String {
+        switch self {
+        case .asr: "mlx-community/Qwen3-ASR-1.7B-8bit"
+        case .translate: "mlx-community/Index-Translate-9B-MLX-mxfp8"
+        case .rewrite: "IndexTeam/Index-Homura-9B"
+        case .tts: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+        }
+    }
+}
+
+struct LocalModelCenter: View {
+    @EnvironmentObject private var store: JobStore
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("模型中心", systemImage: "cpu").font(.headline)
+                Spacer()
+                Button("检查全部") {
+                    Task { for role in InferenceRole.allCases { await store.inspectLocalModel(role, refresh: true) } }
+                }
+                .disabled(!canCheck || store.modelChecks.values.contains(.checking))
+                .accessibilityIdentifier("models.checkAll")
+            }
+            Text("按需加载本机权重。首次使用可复用其他应用已下载的模型，或自行下载到指定目录。")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(InferenceRole.allCases) { role in
+                Divider()
+                LocalModelRow(role: role)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("models.center")
+        .task(id: store.connectionIdentity) {
+            guard canCheck else { return }
+            for role in InferenceRole.allCases {
+                guard !Task.isCancelled else { return }
+                await store.inspectLocalModel(role)
+            }
+        }
+    }
+    private var canCheck: Bool { store.client != nil }
+}
+
+struct LocalModelRow: View {
+    @EnvironmentObject private var store: JobStore
+    let role: InferenceRole
+    var showsRole = true
+    private var check: JobStore.ModelCheck? { store.modelChecks[role] }
+    private var title: String {
+        switch check {
+        case nil: "未检查"
+        case .checking: "正在检查"
+        case .result(let result) where result.usable: "本机就绪"
+        case .result(let result) where result.issue == "model_files": "缺少本机权重"
+        case .result: "运行环境需处理"
+        case .failed: "检查失败"
+        }
+    }
+    private var issue: String? {
+        switch check {
+        case .result(let result) where !result.usable: result.error
+        case .failed(let message): message
+        default: nil
+        }
+    }
+    private var canCheck: Bool { store.client != nil }
+    private var page: URL { URL(string: "https://huggingface.co/" + role.downloadRepository)! }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                if showsRole {
+                    Image(systemName: role.symbol).foregroundStyle(.secondary).frame(width: 19)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if showsRole { Text(role.displayName).fontWeight(.medium) }
+                    Text(role.modelName).font(showsRole ? .caption : .callout)
+                        .foregroundStyle(showsRole ? .secondary : .primary)
+                }
+                Spacer(minLength: 4)
+                if check == .checking { ProgressView().controlSize(.small) }
+                Text(title).font(.caption.weight(.medium))
+                    .foregroundStyle(check?.report?.usable == true ? Color.green : (issue == nil ? Color.secondary : Color.orange))
+                    .accessibilityIdentifier("models.\(role.rawValue).status")
+                Menu {
+                    Button("重新检查") { Task { await store.inspectLocalModel(role, refresh: true) } }
+                    Button("选择模型目录…", action: chooseDirectory).disabled(DevelopmentTestSession.isRequested)
+                    Button("恢复自动查找") { Task { await store.selectModelDirectory(for: role, path: nil) } }.disabled(DevelopmentTestSession.isRequested)
+                    Divider()
+                    Link("Hugging Face 模型页面", destination: page).disabled(DevelopmentTestSession.isRequested)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("\(role.displayName)模型操作")
+                .accessibilityIdentifier("models.\(role.rawValue).actions")
+                .disabled(!canCheck)
+            }
+            if let report = check?.report, report.usable, let path = report.modelPath {
+                Text((report.installationSource.map { $0 + " · " } ?? "") + path)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .help(path).textSelection(.enabled)
+            } else if let issue {
+                Text(issue).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if check?.report?.issue == "model_files" {
+                    HStack(spacing: 12) {
+                        Link("手动下载权重 ↗", destination: page)
+                        Button("选择目录…", action: chooseDirectory)
+                            .buttonStyle(.link)
+                    }.font(.caption).disabled(!canCheck || DevelopmentTestSession.isRequested)
+                }
+            }
+        }
+    }
+    private func chooseDirectory() {
+        guard canCheck, !DevelopmentTestSession.isRequested else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.prompt = "使用此目录"
+        panel.message = "选择 \(role.modelName) 的完整模型目录。"
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await store.selectModelDirectory(for: role, path: url.path) }
+        }
+    }
+}

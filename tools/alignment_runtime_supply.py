@@ -257,12 +257,16 @@ def native_check(directory: Path) -> dict:
             "from mlx_audio.tts.models.qwen3_tts import qwen3_tts as native_tts;"
             "from mlx_audio.tts.models.qwen3_tts import speech_tokenizer as codec,speaker_encoder as speaker;"
             "from mlx_audio import audio_io;"
+            "import mlx_lm;from mlx_lm.models import qwen3_5;"
+            "from yt2zh import text_model,text_worker,text_response;"
             "from yt2zh import audio_model,audio_worker,managed_audio;"
             "mx.eval(mx.array([1,2])+1);"
             "assert ssl.create_default_context().cert_store_stats()['x509_ca']>0;"
             "print(json.dumps(dict(prefix=sys.prefix,base=sys.base_prefix,stdlib=encodings.__file__,"
             "package=yt2zh.__file__,mlx_audio=mlx_audio.__file__,transformers=transformers.__file__,"
             "native_asr=native_asr.__file__,native_tts=native_tts.__file__,codec=codec.__file__,speaker=speaker.__file__,"
+            "mlx_lm=mlx_lm.__file__,qwen_text=qwen3_5.__file__,text_worker=text_worker.__file__,"
+            "text_model=text_model.__file__,text_response=text_response.__file__,"
             "audio_io=audio_io.__file__,audio_model=audio_model.__file__,audio_worker=audio_worker.__file__,managed_audio=managed_audio.__file__)))"
         )
         result = subprocess.run([str(root / "bin/python3"), "-I", "-B", "-c", code], cwd=scratch,
@@ -271,6 +275,7 @@ def native_check(directory: Path) -> dict:
             raise supply.SupplyError("alignment native imports failed: " + result.stderr[-4000:])
         report = json.loads(result.stdout)
         expected = {"prefix", "base", "stdlib", "package", "mlx_audio", "transformers", "native_asr", "native_tts",
+                    "mlx_lm", "qwen_text", "text_worker", "text_model", "text_response",
                     "codec", "speaker", "audio_io", "audio_model", "audio_worker", "managed_audio"}
         if not isinstance(report, dict) or set(report) != expected:
             raise supply.SupplyError("native audio import provenance is incomplete")

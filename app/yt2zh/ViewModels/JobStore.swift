@@ -63,6 +63,59 @@ final class JobStore: ObservableObject {
     @Published private(set) var client: SidecarClient?
     var connectionIdentity: UUID? { client?.connectionID }
 
+    enum ModelCheck: Equatable {
+        case checking, result(ManagedAudioInspection), failed(String)
+        var report: ManagedAudioInspection? {
+            if case .result(let value) = self { return value }; return nil
+        }
+    }
+    @Published private(set) var modelChecks: [InferenceRole: ModelCheck] = [:]
+    private var modelRequests: [InferenceRole: UUID] = [:]
+
+    private var modelTasks: [InferenceRole: Task<Void, Never>] = [:]
+
+    func inspectLocalModel(_ role: InferenceRole, refresh: Bool = false) async {
+        guard let current = client else { return }
+        if !refresh {
+            if let task = modelTasks[role] { await task.value; return }
+            if modelChecks[role] != nil { return }
+        }
+        let path: String?
+        if DevelopmentTestSession.isRequested {
+            // Only ask about the exact fixture directory, never discover across the
+            // host's engines or read the user's stored role path in an isolated run.
+            guard let session = try? DevelopmentTestSession.current() else { return }
+            let fixture = session.home.appendingPathComponent(BuiltInModels.binding(for: role).modelID)
+            guard fixture.resolvingSymlinksInPath().path == fixture.path else { return }
+            path = fixture.path
+        } else {
+            path = UserDefaults.standard.string(forKey: "builtinModel.path." + role.rawValue)
+        }
+        let requestID = UUID()
+        modelTasks[role]?.cancel()
+        modelRequests[role] = requestID
+        modelChecks[role] = .checking
+        let task = Task { @MainActor in
+            do {
+                let report = try await current.inspectModel(role: role, modelPath: path)
+                guard modelRequests[role] == requestID, current.connectionID == client?.connectionID else { return }
+                modelChecks[role] = .result(report)
+            } catch {
+                guard modelRequests[role] == requestID, current.connectionID == client?.connectionID else { return }
+                modelChecks[role] = Task.isCancelled ? nil : .failed(error.localizedDescription)
+            }
+            modelTasks[role] = nil
+        }
+        modelTasks[role] = task
+        await task.value
+    }
+
+    func selectModelDirectory(for role: InferenceRole, path: String?) async {
+        guard !DevelopmentTestSession.isRequested else { return }
+        UserDefaults.standard.set(path, forKey: "builtinModel.path." + role.rawValue)
+        await inspectLocalModel(role, refresh: true)
+    }
+
     private var bootstrapped = false
     private var wakeObserver: AnyCancellable?
     private var restoreGeneration = 0
@@ -195,10 +248,6 @@ final class JobStore: ObservableObject {
         try await withCurrentClient { try await $0.inspectAlignment(modelPath: modelPath) }
     }
 
-    func inspectAudio(role: InferenceRole, modelPath: String? = nil) async throws -> ManagedAudioInspection {
-        try await withCurrentClient { try await $0.inspectAudio(role: role, modelPath: modelPath) }
-    }
-
     func receiveExternalURL(_ url: URL) {
         if url.isFileURL {
             let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
@@ -303,10 +352,7 @@ final class JobStore: ObservableObject {
                 }
             }
         manager.start()
-        if !DevelopmentTestSession.isRequested {
-            omlxMonitor.start()
-            lmstudioMonitor.start()
-        }
+
     }
 
     /// App 退出路径（applicationWillTerminate，同步调用）
@@ -392,6 +438,10 @@ final class JobStore: ObservableObject {
     }
 
     private func invalidateConnection() {
+        for task in modelTasks.values { task.cancel() }
+        modelTasks.removeAll()
+        modelRequests.removeAll()
+        modelChecks.removeAll()
         restoreGeneration += 1
         engineEventsGeneration += 1
         engineEventsTask?.cancel()

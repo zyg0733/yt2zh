@@ -134,7 +134,10 @@ def has_native_workers():
     from yt2zh import managed_alignment as alignment
     with _WORKERS_LOCK:audio=bool(_WORKERS)
     with alignment._WORKERS_LOCK:aligners=bool(alignment._WORKERS)
-    return audio or aligners
+    from yt2zh import managed_text
+    with managed_text._WORKERS_LOCK:
+        text = bool(managed_text._WORKERS)
+    return audio or aligners or text
 
 
 def release_idle_native_workers(is_canceled=lambda:False,on_wait=None):
@@ -172,7 +175,11 @@ def release_idle_native_workers(is_canceled=lambda:False,on_wait=None):
                     with alignment._WORKERS_LOCK:
                         for key,worker in aligners:
                             if alignment._WORKERS.get(key) is worker:alignment._WORKERS.pop(key)
-                    return len(audio)+len(aligners)
+                    from yt2zh import managed_text
+                    with managed_text._WORKERS_LOCK:
+                        text_count = len(managed_text._WORKERS)
+                    managed_text.close_text_workers()
+                    return len(audio)+len(aligners)+text_count
             finally:_CALL_LOCK.release()
         if on_wait is not None and not reported:on_wait();reported=True
         time.sleep(.1)
@@ -227,6 +234,8 @@ class NativeAudioClient(OmlxClient):
         while not _CALL_LOCK.acquire(timeout=.05):self._check_cancel()
         try:
             self._check_cancel();self.validate_configuration()
+            from yt2zh.managed_text import close_text_workers
+            close_text_workers()
             endpoint,token=worker_for(self.binding,self.role).start(self._check_cancel)
             from urllib.parse import urlsplit
             import urllib.request

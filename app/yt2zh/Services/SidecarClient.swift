@@ -216,7 +216,12 @@ struct SidecarClient: Sendable {
         guard ManagedAudioConfiguration.supports(role) else {
             throw SidecarError.underlying("只有语音识别与配音可以检查本机音频模型。")
         }
-        var request = makeRequest(path: "audio/inspect", method: "POST")
+        return try await inspectModel(role: role, modelPath: modelPath)
+    }
+
+    func inspectModel(role: InferenceRole, modelPath: String? = nil) async throws -> ManagedAudioInspection {
+        let path = ManagedAudioConfiguration.supports(role) ? "audio/inspect" : "text/inspect"
+        var request = makeRequest(path: path, method: "POST")
         request.timeoutInterval = 300
         request.httpBody = try JSONEncoder().encode(ManagedAudioInspectionRequest(role: role, modelPath: modelPath))
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -224,7 +229,7 @@ struct SidecarClient: Sendable {
         try validate(data, response)
         let report: ManagedAudioInspection
         do { report = try JSONDecoder().decode(ManagedAudioInspection.self, from: data) }
-        catch { throw SidecarError.underlying("本机音频模型检查响应无效。") }
+        catch { throw SidecarError.underlying("本机模型检查响应无效。") }
         guard report.role == role, !report.available || report.usable else {
             throw SidecarError.underlying("模型检查未返回匹配能力的有效目录、校验值与能力声明。")
         }

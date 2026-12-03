@@ -198,18 +198,21 @@ def _stage_model_specs(stage: str, options: JobOptions, *, roles=None) -> list[t
         binding = _binding_for(options, role)
         profile = options.services.profile(role)
         if binding and profile.deployment == "local":
-            owner = ("native_" + role if profile.dialect == "managed_mlx_audio" else
+            owner = ("native_" + role if profile.dialect in {"managed_mlx_audio", "managed_mlx_text"} else
                      "local" if role == "alignment" and binding.protocol == "managed_mlx" else profile.dialect)
             specs.setdefault((profile.id, binding.model_id), (owner, binding.model_id, getattr(binding, "quantization", None)))
     return list(specs.values())
 
 
 def _spec_estimate(owner, model, quantization, options):
-    if owner in {"native_asr", "native_tts"}:
+    if owner in {"native_asr", "native_tts", "native_translate", "native_rewrite"}:
         role = owner.removeprefix("native_")
         binding = options.services.roles[role]
         try:
-            from yt2zh.audio_model import verify_model
+            if role in {"translate", "rewrite"}:
+                from yt2zh.text_model import verify_model
+            else:
+                from yt2zh.audio_model import verify_model
             manifest = verify_model(binding.local_model_path, binding.local_model_sha256, role=role)
             size = sum(item["size"] for item in manifest["files"] if item["name"].endswith(".safetensors"))
             return round(size / 2**30 * 1.6 + 2.0, 1)
@@ -230,7 +233,9 @@ def stage_admission(stage: str, options: JobOptions, *, roles=None) -> tuple[flo
     # old process is idle and exited. Reference ASR precedes TTS in a stage.
     audio = max((_spec_estimate(owner, model, quant, options) for owner, model, quant in specs
                  if owner in {"native_asr", "native_tts"}), default=0.0)
-    return (round(owned + audio, 1),
+    text = max((_spec_estimate(owner, model, quant, options) for owner, model, quant in specs
+                if owner in {"native_translate", "native_rewrite"}), default=0.0)
+    return (round(max(owned + audio, text), 1),
             list(dict.fromkeys(model for _, model, _ in specs)))
 
 
@@ -241,8 +246,8 @@ def stage_model_bindings(stage: str, options: JobOptions, *, roles=None) -> list
         binding, profile = _binding_for(options, role), options.services.profile(role)
         if binding:
             client = service_client(options.services, role)
-            native = profile.dialect == "managed_mlx_audio" or role == "alignment" and binding.protocol == "managed_mlx"
-            owner = "native_" + role if profile.dialect == "managed_mlx_audio" else profile.dialect
+            native = profile.dialect in {"managed_mlx_audio", "managed_mlx_text"} or role == "alignment" and binding.protocol == "managed_mlx"
+            owner = "native_" + role if profile.dialect in {"managed_mlx_audio", "managed_mlx_text"} else profile.dialect
             bindings.append({"role": role, "model": binding.model_id, "provider": profile.dialect,
                 "provider_id": profile.id, "origin": client.origin,
                 "estimated_gb": _spec_estimate(owner, binding.model_id, getattr(binding, "quantization", None), options) if profile.deployment == "local" else 0.0,
@@ -564,7 +569,7 @@ def option_issue(options: JobOptions) -> tuple[str, str] | None:
         if options.realign_subtitles:
             return "CONFIG_UNSUPPORTED", "已知文本强制对齐与配音后二次ASR不可同时选择"
         if options.services.alignment is None:
-            return "ALIGNMENT_CONFIG_REQUIRED", "请为已知文本强制对齐选择提供audio、text和language接口的外部服务及模型"
+            return "ALIGNMENT_CONFIG_REQUIRED", "请在对齐设置中选取本机 ForcedAligner，或配置支持音频、正文和语言参数的对齐服务。"
         if options.forced_alignment == "source_and_dubbed" and not options.subtitle_input_path and not (options.services.alignment.source_language or options.services.roles["asr"].language):
             return "ALIGNMENT_SOURCE_LANGUAGE_REQUIRED", "请填写源音对齐语言，例如英文en；这不会改变原ASR请求或缓存"
     if options.output != "srt" and options.realign_subtitles and options.services.roles["asr"].timestamp_mode != "word":
@@ -580,7 +585,7 @@ def option_issue(options: JobOptions) -> tuple[str, str] | None:
     if options.mock or options.backend_mode == "mock" or os.environ.get("YT2ZH_MOCK") == "1":
         return None
     if options.backend_mode == "embedded":
-        return "CONFIG_UNSUPPORTED", "本项目使用四角色外部服务，不提供内置模型执行或权重管理"
+        return "CONFIG_UNSUPPORTED", "旧 embedded 执行模式已停用。请在任务角色配置中使用 App 内置 MLX，或显式选择外部服务。"
     if options.backend_mode == "omlx":
         for item in options.services.providers:
             limit = 25_000_000 if item.dialect in {"openai", "openai_compatible"} else 50_000_000 if item.dialect == "siliconflow" else 100 * 1024 * 1024
@@ -610,7 +615,7 @@ def option_issue(options: JobOptions) -> tuple[str, str] | None:
     from yt2zh.release_mode import is_bundled
     separates = options.separate_vocals and not (options.output == "srt" and options.subtitle_input_path)
     if is_bundled() and (options.backend_mode == "embedded" or separates):
-        return "RUNTIME_PROFILE_UNSUPPORTED", "独立发布配置使用外部模型服务，不内嵌 MLX/Demucs；请关闭人声分离并使用 oMLX 音频服务。开发环境可单独安装这些可选后端。"
+        return "RUNTIME_PROFILE_UNSUPPORTED", "此 App 未附带 Demucs 人声分离。请关闭人声分离后继续使用当前模型配置。"
     if options.backend_mode == "embedded" and (options.text_backend != "omlx" or options.lmstudio_base_url or options.translate_quantization or options.rewrite_quantization):
         return "CONFIG_UNSUPPORTED", "LM Studio 文本服务配置仅支持外部音频服务模式"
     if options.backend_mode == "embedded" and options.tts_backend != "qwen3_tts":
@@ -663,18 +668,23 @@ def preflight(options: JobOptions, *, probe: bool = False) -> dict:
                            message="本机对齐模型与运行环境已检查；尚未执行推理" if ready else report.get("error", "本机对齐模型已变化，请重新检查模型目录"))
             common["services"][provider_id] = service
             continue
-        if profile.dialect == "managed_mlx_audio":
-            from yt2zh.managed_audio import inspect_audio
+        if profile.dialect in {"managed_mlx_audio", "managed_mlx_text"}:
+            if profile.dialect == "managed_mlx_text":
+                from yt2zh.managed_text import inspect_text as inspect_native
+                roles, label = ("translate", "rewrite"), "文本"
+            else:
+                from yt2zh.managed_audio import inspect_audio as inspect_native
+                roles, label = ("asr", "tts"), "音频"
             checked = []
-            for audio_role in ("asr", "tts"):
-                binding = active_bindings.get(audio_role)
+            for native_role in roles:
+                binding = active_bindings.get(native_role)
                 if binding is None or binding.provider_id != provider_id:
                     continue
-                report = inspect_audio(audio_role, binding.local_model_path)
+                report = inspect_native(native_role, binding.local_model_path)
                 checked.append(bool(report.get("available") and report.get("model_sha256") == binding.local_model_sha256))
             ready = bool(checked) and all(checked)
             service.update(ok=ready, inventory_status="local_files_verified" if ready else "local_supply_unavailable",
-                           message="本机音频模型与运行时已检查；尚未执行推理" if ready else "本机音频模型或运行时缺失/变化，请重新检查所选目录")
+                           message=f"本机{label}模型与运行时已检查；尚未执行推理" if ready else f"本机{label}模型或运行时缺失/变化，请重新检查所选目录")
             common["services"][provider_id] = service
             continue
         if probe and profile.deployment == "local" and profile.discovery != "disabled":

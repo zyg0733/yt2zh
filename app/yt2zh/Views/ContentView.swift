@@ -259,6 +259,37 @@ struct ContentView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                Button { showsServices.toggle() } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "cpu")
+                        Text("模型中心")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("workspace.modelCenter")
+                .popover(isPresented: $showsServices, arrowEdge: .trailing) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            LocalModelCenter()
+                            Divider()
+                            SidecarStatusBadge(state: store.sidecarState) { store.retrySidecar() }
+                            Button {
+                                showsServices = false
+                                openWindow(id: "startup-diagnostics")
+                            } label: { Label("启动日志…", systemImage: "doc.text.magnifyingglass") }
+                            .accessibilityIdentifier("toolbar.startupDiagnostics")
+                        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(width: 420, height: 480)
+                }
+            }.background(.bar)
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -285,30 +316,7 @@ struct ContentView: View {
                     .accessibilityIdentifier("toolbar.setup")
                     .disabled(!store.desktopContext().permits(.setup))
             }
-            ToolbarItem(placement: .automatic) {
-                Button { showsServices.toggle() } label: {
-                    Label("运行服务", systemImage: store.sidecarState.isRunning ? "waveform.path.ecg" : "exclamationmark.circle")
-                        .foregroundStyle(store.sidecarState.isRunning ? Color.primary : Color.orange)
-                }
-                .help(store.sidecarState.isRunning ? "查看引擎和模型服务状态" : "引擎尚未就绪，查看运行状态")
-                .popover(isPresented: $showsServices) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("运行服务").font(.headline)
-                        SidecarStatusBadge(state: store.sidecarState) { store.retrySidecar() }
-                        Divider()
-                        OmlxStatusBadge(monitor: store.omlxMonitor)
-                        OmlxStatusBadge(monitor: store.lmstudioMonitor)
-                        Divider()
-                        Button {
-                            showsServices = false
-                            openWindow(id: "startup-diagnostics")
-                        } label: { Label("启动日志…", systemImage: "doc.text.magnifyingglass") }
-                        .accessibilityIdentifier("toolbar.startupDiagnostics")
-                    }
-                    .padding(16)
-                    .frame(minWidth: 264, alignment: .leading)
-                }
-            }
+
         }
     }
 

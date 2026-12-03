@@ -12,12 +12,14 @@ import re
 import stat
 import tempfile
 
-from yt2zh.context_coverage import LAYERED_CONTEXT_VERSION, LAYERED_MERGE_FAN_IN, layered_context_input
+from yt2zh.context_coverage import (LAYERED_CONTEXT_VERSION, LAYERED_MERGE_FAN_IN,
+                                    NATIVE_GLOSSARY_CANDIDATES, layered_context_input)
 from yt2zh.errors import StageError
 from yt2zh.request_state import RequestJournal, RequestReplayBlocked, digest, request_scope
 
 DIRECTORY = "04_context_objects"
-MAX_RECEIPT_BYTES = 128 * 1024
+# Covers 64 original candidates, 20 accepted terms and JSON control escapes.
+MAX_RECEIPT_BYTES = 320 * 1024
 _SHA = re.compile(r"[a-f0-9]{64}\Z")
 _ATTEMPT = re.compile(r"[a-f0-9]{32}\Z")
 _JOINER = re.compile(r"(?<=[^\W\d_])[-\u2010\u2011](?=[^\W\d_])")
@@ -28,17 +30,38 @@ def _cache_error():
     return StageError("CONTEXT_CACHE_INVALID", "分层摘要缓存或推理记录校验失败，已保留原文件。", "translate")
 
 
+def _valid_term(term):
+    return (isinstance(term, dict) and set(term) == {"en", "zh"}
+            and all(isinstance(text, str) and text.strip() and len(text) <= 256 for text in term.values()))
+
+
 def _summary_payload(value, kind):
     if not isinstance(value, dict):
         raise ValueError("上下文摘要响应不是对象")
     summary, terms = value.get("summary"), value.get("terms")
     if (not isinstance(summary, str) or not summary.strip() or len(summary) > 2048
             or not isinstance(terms, list) or len(terms) > 20 or (kind == "merge" and terms)
-            or any(not isinstance(term, dict) or set(term) != {"en", "zh"}
-                   or any(not isinstance(text, str) or not text.strip() or len(text) > 256
-                          for text in term.values()) for term in terms)):
+            or not all(_valid_term(term) for term in terms)):
         raise ValueError("上下文摘要响应无效")
-    return {"summary": summary.strip(), "terms": terms}
+    result = {"summary": summary.strip(), "terms": terms}
+    audit = value.get("glossary_validation")
+    if (kind == "leaf" and isinstance(audit, dict) and isinstance(audit.get("candidates"), list)
+            and len(audit["candidates"]) > 20):
+        candidates, changes = audit["candidates"], audit.get("adjustments")
+        if (set(audit) != {"origin", "version", "candidate_count", "accepted_count", "candidates", "adjustments"}
+                or audit["origin"] != "automatic" or type(audit["version"]) is not int or audit["version"] != 1
+                or type(audit["candidate_count"]) is not int or audit["candidate_count"] != len(candidates)
+                or type(audit["accepted_count"]) is not int or audit["accepted_count"] != len(terms)
+                or len(candidates) > NATIVE_GLOSSARY_CANDIDATES or not all(_valid_term(term) for term in candidates)
+                or not isinstance(changes, list) or not 0 < len(changes) <= len(candidates)
+                or any(not isinstance(change, dict) or set(change) != {"candidate_index", "action", "reason"}
+                       or type(change["candidate_index"]) is not int or not 0 <= change["candidate_index"] < len(candidates)
+                       or change["action"] not in ("omitted", "source_spelling_normalized")
+                       or not isinstance(change["reason"], str) or not 0 < len(change["reason"]) <= 64
+                       for change in changes)):
+            raise ValueError("上下文术语候选审计无效")
+        result["glossary_validation"] = audit
+    return result
 
 
 def _operation(identity):
@@ -236,6 +259,10 @@ def summarize(ctx, segments, cache: ContextObjects, check_inputs):
         cached_count += reused
 
     leaves = [result for _, result in nodes]
+    # Full candidate records stay in their hash-checked leaf receipts; the
+    # translation document points to each receipt in source order.
+    leaf_audits = [{"chunk_index": index, "object": key}
+                   for index, (key, result) in enumerate(nodes) if "glossary_validation" in result]
     while len(nodes) > 1:
         combined = []
         for start in range(0, len(nodes), LAYERED_MERGE_FAN_IN):
@@ -254,7 +281,10 @@ def summarize(ctx, segments, cache: ContextObjects, check_inputs):
     ctx.emit({"type": "log", "level": "info",
               "message": f"分层摘要：{coverage['chunk_count']} 个原文块，{coverage['merge_count']} 次合并，"
                          f"复用 {cached_count} 个摘要结果。"})
-    return ({"summary": nodes[0][1]["summary"], "terms": _merge_glossaries(leaves),
-             "glossary_origin": "automatic", "context_coverage": coverage},
+    terms = {"summary": nodes[0][1]["summary"], "terms": _merge_glossaries(leaves),
+             "glossary_origin": "automatic", "context_coverage": coverage}
+    if leaf_audits:
+        terms["leaf_glossary_audits"] = leaf_audits
+    return (terms,
             LocalContext(tuple(chunk.start_row for chunk in chunks), tuple(chunk.end_row for chunk in chunks),
                          tuple(result["summary"] for result in leaves)))

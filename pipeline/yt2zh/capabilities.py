@@ -98,6 +98,8 @@ def _discover_provider(options: JobOptions, profile: ProviderProfile, *, probe_f
     mode = "mock" if options.mock or os.environ.get("YT2ZH_MOCK") == "1" else options.backend_mode
     operations = {key: value for key, value in OPERATIONS.items()
                   if provider != "lmstudio" or key in ("inventory", "chat")}
+    if provider == "managed_mlx_text":
+        operations = {"chat": OPERATIONS["chat"]}
     if provider == "mlx_serve":
         operations = {key: OPERATIONS[key] for key in ("inventory", "chat", "transcription")}
     result = {
@@ -115,10 +117,10 @@ def _discover_provider(options: JobOptions, profile: ProviderProfile, *, probe_f
         result["schema_status"] = "not_applicable"
         result["message"] = "当前后端不需要 oMLX 能力探测。"
         return result
-    if provider == "managed_mlx_audio":
+    if provider in {"managed_mlx_audio", "managed_mlx_text"}:
         result["schema_status"] = "declared_only"
         result["inventory_status"] = "not_requested"
-        result["message"] = "App内置音频使用独立模型目录检查；此只读查询不启动模型，不代表推理已验证。"
+        result["message"] = "App内置服务使用独立模型目录检查；此只读查询不启动模型，不代表推理已验证。"
         return result
     if profile.deployment != "local" or profile.discovery == "disabled":
         result["schema_status"] = "declared_only"
@@ -188,10 +190,11 @@ def discover_capabilities(options: JobOptions, *, probe_factory: Callable = Read
     This is not inference verification. Discovery is optional and never uses
     saved flat routing fields or turns missing inventory into failed capability.
     """
-    used = {binding.provider_id for binding in options.services.roles.values() if binding}
+    from yt2zh.runtime import _active_bindings
+    active = _active_bindings(options)
+    used = {binding.provider_id for role, binding in active.items() if binding and role != "alignment"}
     services = {profile.id: _discover_provider(options, profile, probe_factory=probe_factory)
                 for profile in options.services.providers if profile.id in used}
-    asr = options.services.roles["asr"]
-    primary = services[asr.provider_id]
+    primary = services[(active.get("asr") or active["translate"]).provider_id]
     result = {**primary, "services": services}
     return result

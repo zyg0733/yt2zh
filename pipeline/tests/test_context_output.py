@@ -298,3 +298,87 @@ def test_prompt_json_default_and_explicit_mode_have_same_generation_identity():
     default = config.role_fingerprint("translate")
     config.roles["translate"].context_output = "prompt_json"
     assert config.role_fingerprint("translate") == default
+
+
+@pytest.mark.parametrize("outer_brace", ["}", ""])
+def test_native_context_single_user_preserves_grounded_terms_with_normal_stop(outer_brace):
+    payload = {"summary": VALID["summary"], "terms": VALID["terms"] + [{"en": "BERT", "zh": "伯特"}]}
+    client = Client(json.dumps(payload, ensure_ascii=False)[:-1] + outer_brace)
+    client.provider = "managed_mlx_text"
+    out = OmlxTranslate(client=client).summarize_terms(SEGMENTS)
+    assert out["summary"] == VALID["summary"] and out["terms"] == VALID["terms"]
+    assert out["glossary_validation"]["candidate_count"] == 2
+    assert out["glossary_validation"]["adjustments"][0]["reason"] == "not_in_source"
+    (messages, _, arguments), = client.calls
+    assert [m["role"] for m in messages] == ["user"]
+    assert "【源文】" in messages[0]["content"] and SEGMENTS[0].text in messages[0]["content"]
+    assert "【约束要求】" in messages[0]["content"] and "response_format" not in arguments
+
+
+@pytest.mark.parametrize("content,finish", [
+    ('{"summary":"摘要","terms":[{"en":"RLHF","zh":"强化学习"}]', "length"),
+    ('{"summary":"摘要","terms":[{"en":"RLHF"}]', "stop"),
+    ('{"summary":"摘要","terms":[{"en":"RLHF","zh":"强化学习}', "stop"),
+    ('{"summary":"摘要","terms":[{"en":"RLHF","zh":"强化学习"}', "stop"),
+    ('{"terms":[]', "stop"),
+    ('{"summary":"原始","summary":"重复键","terms":[]', "stop"),
+    ('{"summary":"摘要","terms":[]} 其他文字', "stop"),
+])
+def test_native_context_rejects_incomplete_values_duplicate_keys_and_truncation(content, finish):
+    client = Client(content, finish=finish)
+    client.provider = "managed_mlx_text"
+    with pytest.raises(OmlxError):
+        OmlxTranslate(client=client).summarize_terms(SEGMENTS)
+    assert len(client.calls) == 1
+
+
+def test_native_context_merge_uses_same_one_turn_contract():
+    client = Client('{"summary":"两段合并后的上下文。","terms":[]')
+    client.provider = "managed_mlx_text"
+    out = OmlxTranslate(client=client).merge_context_summaries(["第一段", "第二段"])
+    assert out == {"summary": "两段合并后的上下文。", "terms": []}
+    (messages, _, _), = client.calls
+    assert len(messages) == 1 and all(s in messages[0]["content"] for s in ["第一段", "第二段", "合并"])
+
+
+def test_native_merge_rejects_terms_that_would_otherwise_be_discarded():
+    client = Client(json.dumps(VALID))
+    client.provider = "managed_mlx_text"
+    with pytest.raises(OmlxError, match="响应结构无效"):
+        OmlxTranslate(client=client).merge_context_summaries(["段落甲", "段落乙"])
+
+
+def test_native_oversupply_is_grounded_and_deduplicated_before_acceptance_limit():
+    valid = [{"en": f"term{i}", "zh": f"术语{i}"} for i in range(21)]
+    candidates = [{"en": "absent", "zh": "缺席"}, *valid, valid[0]]
+    client = Client(json.dumps({"summary": "术语汇总", "terms": candidates}))
+    client.provider = "managed_mlx_text"
+    report = OmlxTranslate(client=client).summarize_context_chunk(" ".join(t["en"] for t in valid))
+    assert report["terms"] == valid[:20]
+    audit = report["glossary_validation"]
+    assert audit["candidates"] == candidates and audit["candidate_count"] == 23 and audit["accepted_count"] == 20
+    assert audit["adjustments"] == [
+        {"candidate_index": 0, "action": "omitted", "reason": "not_in_source"},
+        {"candidate_index": 21, "action": "omitted", "reason": "automatic_term_limit"},
+        {"candidate_index": 22, "action": "omitted", "reason": "duplicate_same_translation"},
+    ]
+
+
+@pytest.mark.parametrize("count,bad_index,provider", [
+    (64, None, "managed_mlx_text"), (65, None, "managed_mlx_text"),
+    (62, 60, "managed_mlx_text"), (21, None, "lmstudio"),
+])
+def test_native_candidate_bound_validates_every_received_item(count, bad_index, provider):
+    terms = [{"en": "RLHF", "zh": "强化学习"} for _ in range(count)]
+    if bad_index is not None:
+        terms[bad_index]["extra"] = True
+    client = Client(json.dumps({"summary": "摘要", "terms": terms}))
+    client.provider = provider
+    backend = OmlxTranslate(client=client)
+    if count == 64:
+        result = backend.summarize_terms(SEGMENTS)
+        assert result["terms"] == terms[:1] and result["glossary_validation"]["candidate_count"] == count
+    else:
+        with pytest.raises(OmlxError, match="响应结构无效"):
+            backend.summarize_terms(SEGMENTS)
+    assert len(client.calls) == 1

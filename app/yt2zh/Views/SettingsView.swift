@@ -18,12 +18,14 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
+            ScrollView { LocalModelCenter().padding(20) }
+                .tabItem { Label("模型中心", systemImage: "cpu") }
             EngineSettingsTab()
                 .tabItem { Label("媒体工具", systemImage: "gearshape.2") }
             ModelServiceSettingsTab(service: .omlx, monitor: store.omlxMonitor)
-                .tabItem { Label("音频服务", systemImage: "waveform") }
+                .tabItem { Label("外部音频", systemImage: "waveform") }
             ModelServiceSettingsTab(service: .lmstudio, monitor: store.lmstudioMonitor)
-                .tabItem { Label("文本服务", systemImage: "text.bubble") }
+                .tabItem { Label("外部文本", systemImage: "text.bubble") }
             RuntimeSettingsTab()
                 .tabItem { Label("资源调度", systemImage: "square.stack.3d.up") }
         }
@@ -238,7 +240,7 @@ private struct RuntimeSettingsTab: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("oMLX 能力（只读）") { RuntimeCapabilitiesPanel() }
+            Section("外部服务能力（按需检查）") { RuntimeCapabilitiesPanel() }
 
             Section("当前占用") {
                 if let status {

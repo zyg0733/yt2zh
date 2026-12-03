@@ -30,6 +30,8 @@ targets:
       - path: yt2zh/Resources/alignment-runtime
         type: folder
         buildPhase: resources
+      - path: ../runtime/licenses/MLX-Serve-LICENSE.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yt2zh.app

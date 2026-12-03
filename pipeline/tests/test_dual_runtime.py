@@ -600,7 +600,8 @@ def test_unsupported_lmstudio_config_rejected_or_mock_never_probes(backend, monk
 def test_new_cli_defaults_are_versioned_and_unversioned_config_is_rejected(tmp_path):
     from yt2zh.cli_commands import options_from_args
     args = cli.build_parser().parse_args(["run", "/synthetic/source.wav", "--out", str(tmp_path),
-        "--asr-execution", "external", "--tts-execution", "external"])
+        "--asr-execution", "external", "--tts-execution", "external",
+        "--translate-execution", "external", "--rewrite-execution", "external"])
     options = options_from_args(args)
     assert options.config_version == 2
     assert options.services.roles["asr"].model_id == "Qwen3-ASR-1.7B-8bit"

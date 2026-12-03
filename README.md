@@ -21,7 +21,7 @@ bash app/scripts/build_app.sh
 bash app/scripts/launch_dev.sh
 ```
 
-这三步能启动开发界面。要运行真实任务，可以在「模型与服务」选择已启动的外部服务，或准备独立的本机音频运行时。开发环境默认在 `build/alignment-runtime/bin/python3` 查找该解释器，也可显式设置 `YT2ZH_ALIGNMENT_PYTHON`。所需版本见[音频运行时规格](runtime/alignment.runtime.spec.json)。
+这三步能启动开发界面。运行真实任务时，在「模型中心」检查本地模型。打包版自带执行识别、主译、时长改写和配音的运行时。源码版还需准备锁定的本机 MLX 运行时，开发环境默认在 `build/alignment-runtime/bin/python3` 查找该解释器，也可显式设置 `YT2ZH_ALIGNMENT_PYTHON`。所需版本见[音频运行时规格](runtime/alignment.runtime.spec.json)。
 
 也可以先用两句示例字幕体验「导入 → 生成字幕 → 查看任务」，无需 YouTube 链接或模型。以下命令在项目根目录执行，使用显式 Mock，示例输出仅用于熟悉流程。
 
@@ -34,7 +34,7 @@ uv pip install --python .venv/bin/python './pipeline[server,dev]'
 
 ## 模型与服务
 
-语音识别、主翻译、时长改写、中文配音可以独立配置。内置音频和对齐先检查本地完整模型，界面会指出发现来源。若缺权重，可打开对应的 Hugging Face 页面手动下载。主译、改写和 ASR 也可选择独立运行的 MLX-Serve，填写它的本机清单中准确的模型 ID。中文参考音色克隆继续使用内置 MLX 或支持参考音文的服务。[模型与接口说明](docs/PUBLIC_API.md) · [外部双服务配置示例](docs/examples/local-dual-service.json)
+新任务默认使用 App 内置推理。语音识别、主翻译、按需缩短过长译句和中文配音都在本机执行。打开「模型中心」即可看到各角色的检查结果，指定已经下载的目录，或前往对应的 Hugging Face 页面手动获取权重。正常出片无需安装或启动 oMLX、LM Studio、MLX-Serve。已有任务保留各自的服务配置，也可以在新任务里显式选择外部引擎。[内置模型和实测配置](docs/MLX_SERVE.md) · [本地接口](docs/PUBLIC_API.md) · [外部服务示例](docs/examples/local-dual-service.json)
 
 任务、草稿、参考音频和生成的配音保存在本机。配置远端服务会把对应角色所需的输入发送到该地址。源码包不含权重、用户媒体或预编译运行时。[第三方材料与分发状态](THIRD_PARTY.md)
 

@@ -99,17 +99,19 @@ def default_backends(options: JobOptions) -> Backends:
 
 if _HAS_FASTAPI:
 
-    class CreateJobRequest(BaseModel):
+    class NewOptionsRequest(BaseModel):
         model_config = {"extra": "forbid"}
-        url: str
         options: JobOptions = Field(default_factory=JobOptions)
 
         @field_validator("options", mode="before")
         @classmethod
         def versioned_options(cls, value):
-            if isinstance(value, dict) and (value.get("config_version") != 2 or "services" not in value):
-                raise ValueError("需要config_version=2和四角色services；不迁移旧配置")
+            if isinstance(value, dict) and value.get("config_version") != 2:
+                raise ValueError("需要 config_version=2 的任务配置")
             return value
+
+    class CreateJobRequest(NewOptionsRequest):
+        url: str
 
     class AlignmentInspectRequest(BaseModel):
         model_config = {"extra": "forbid"}
@@ -119,6 +121,11 @@ if _HAS_FASTAPI:
         model_config = {"extra": "forbid"}
         role: Literal["asr", "tts"]
         model_path: Optional[str] = Field(default=None, max_length=8192)
+
+    class TextInspectRequest(BaseModel):
+        model_config = {"extra": "forbid"}
+        role: Literal["translate", "rewrite"]
+        model_path: Optional[str] = Field(default=None, max_length=4096)
 
     class RerunRequest(BaseModel):
         # Literal 校验：非法阶段名在 HTTP 层直接 422，
@@ -286,10 +293,15 @@ if _HAS_FASTAPI:
         model_config = {"extra": "forbid"}
         request_id: str = Field(min_length=32, max_length=36)
 
-    class RuntimePreflightRequest(BaseModel):
+    class ExplicitOptionsRequest(BaseModel):
         model_config = {"extra": "forbid"}
         options: JobOptions = Field(default_factory=JobOptions)
-        versioned_options = field_validator("options", mode="before")(CreateJobRequest.versioned_options.__func__)
+        @field_validator("options", mode="before")
+        @classmethod
+        def versioned_options(cls, value):
+            if isinstance(value, dict) and (value.get("config_version") != 2 or "services" not in value):
+                raise ValueError("需要config_version=2和四角色services")
+            return value
 
     class MediaInspectRequest(BaseModel):
         model_config = {"extra": "forbid"}
@@ -393,6 +405,8 @@ def create_app(
             await asyncio.to_thread(close_alignment_workers)
             from yt2zh.managed_audio import close_audio_workers
             await asyncio.to_thread(close_audio_workers)
+            from yt2zh.managed_text import close_text_workers
+            await asyncio.to_thread(close_text_workers)
 
     app = FastAPI(title="yt2zh sidecar", version=__version__, lifespan=lifespan)
     app.state.manager = manager
@@ -497,6 +511,12 @@ def create_app(
         report = await asyncio.to_thread(inspect_audio, req.role, req.model_path)
         return JSONResponse(report, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+    @app.post("/text/inspect", dependencies=[Depends(auth)])
+    async def inspect_native_text(req: TextInspectRequest):
+        from yt2zh.managed_text import inspect_text
+        report = await asyncio.to_thread(inspect_text, req.role, req.model_path)
+        return JSONResponse(report, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
     @app.post("/media/reference-inspect", dependencies=[Depends(auth)])
     async def inspect_voice_reference(req: ReferenceInspectRequest, request: Request):
         selection = {} if req.start_frame is None else {"start_frame": req.start_frame, "end_frame": req.end_frame}
@@ -556,8 +576,21 @@ def create_app(
         snapshot["sse_dropped_events"] = manager.dropped_events
         return snapshot
 
+    async def resolve_new_services(options, source=None):
+        if ("services" in options.model_fields_set or is_mock_enabled(options)
+                or options.backend_mode != "omlx"):
+            return None
+        from yt2zh.native_services import configure_new_native_job
+        try:
+            await asyncio.to_thread(configure_new_native_job, source, options)
+        except ValueError as error:
+            return error_response("LOCAL_MODEL_UNAVAILABLE", str(error), None, 422)
+        return None
+
     @app.post("/runtime/preflight", dependencies=[Depends(auth)])
-    async def runtime_preflight_endpoint(req: RuntimePreflightRequest):
+    async def runtime_preflight_endpoint(req: NewOptionsRequest):
+        if failure := await resolve_new_services(req.options):
+            return failure
         try:
             freeze_service_endpoints(req.options)
         except OmlxError:
@@ -576,7 +609,9 @@ def create_app(
         return result
 
     @app.post("/runtime/capabilities", dependencies=[Depends(auth)])
-    async def capabilities(req: RuntimePreflightRequest):
+    async def capabilities(req: NewOptionsRequest):
+        if failure := await resolve_new_services(req.options):
+            return failure
         # Explicit user action only: no model load/unload, no guessed route calls.
         return await asyncio.to_thread(discover_capabilities, req.options)
 
@@ -734,7 +769,7 @@ def create_app(
                                   [item.model_dump() for item in req.edits])
 
     @app.put("/jobs/{job_id}/options", dependencies=[Depends(auth)])
-    async def update_job_options(job_id: str, req: RuntimePreflightRequest):
+    async def update_job_options(job_id: str, req: ExplicitOptionsRequest):
         return await storage_call(manager.update_options, job_id, req.options)
 
     @app.get("/jobs/{job_id}/quality", dependencies=[Depends(auth)])
@@ -885,6 +920,8 @@ def create_app(
     # ------------------------------------------------------------------
     @app.post("/jobs", dependencies=[Depends(auth)])
     async def create_job(req: CreateJobRequest, request: Request):
+        if failure := await resolve_new_services(req.options, req.url):
+            return failure
         try:
             freeze_service_endpoints(req.options)
         except OmlxError:

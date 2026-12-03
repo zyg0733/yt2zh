@@ -15,7 +15,7 @@ struct SetupGuideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             WorkspaceHeading(title: "开始使用 yt2zh", symbol: "waveform.and.mic",
-                             detail: "导入媒体、准备服务，再试听和校对中文成品。")
+                             detail: "检查本机模型，导入媒体，然后试听和校对中文成品。")
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     GroupBox("本地媒体工具") {
@@ -49,16 +49,7 @@ struct SetupGuideView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
                     }
-                    GroupBox("推理服务") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            OmlxStatusBadge(monitor: store.omlxMonitor)
-                            OmlxStatusBadge(monitor: store.lmstudioMonitor)
-                            Text("服务可连接不代表已安装转写、翻译和配音模型。请在新建任务的“模型与服务”页检查所用模型。")
-                            SettingsLink { Label("配置音频与文本服务", systemImage: "gearshape") }
-                            Text("识别与配音可在新建任务中选择 App 内置 MLX 或外部服务。文本角色默认使用 LM Studio，可按任务更换。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
-                    }
+                    GroupBox { LocalModelCenter().padding(6) }
                     GroupBox("数据与通知") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("原始素材不会被清缓存操作删除。译文草稿明文保存在本机。配置远程模型服务时，提交的数据会发往你选择的服务，并非始终只在本机处理。")

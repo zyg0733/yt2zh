@@ -10,6 +10,7 @@ from yt2zh import media_inspection, quality, review, reference_audio
 from yt2zh.errors import StageError, JobCanceledError
 from yt2zh.schemas import JobOptions
 from yt2zh.providers import local_service_config
+from yt2zh.native_services import native_audio_config, native_text_config
 from yt2zh.task_repository import TaskRepository, normalize_task_root
 from yt2zh.task_core import TaskManager
 from yt2zh.storage import StorageError
@@ -75,6 +76,7 @@ def options_from_args(args):
         if not options.mock and options.backend_mode != "mock":
             options.services = _audio_from_args(options.services, args, new=False,
                                                output=options.output, subtitle=options.subtitle_input_path)
+            options.services = _text_from_args(options.services, args, new=False, output=options.output)
         return options
     from yt2zh.cli import _resolve_backend
     mode = _resolve_backend(getattr(args, "backend", None))
@@ -93,6 +95,7 @@ def options_from_args(args):
     services = type(services).model_validate(services.model_dump())
     if mode != "mock" and not getattr(args, "mock", False):
         services = _audio_from_args(services, args, new=True, output=output, subtitle=subtitle or standalone)
+        services = _text_from_args(services, args, new=True, output=output)
     forced_alignment = getattr(args, "forced_alignment", None) if output != "srt" else None
     if forced_alignment:
         services = native_alignment_config(services, getattr(args, "alignment_model_path", None))
@@ -121,34 +124,6 @@ def native_alignment_config(services, model_path=None):
     return type(services).model_validate(value)
 
 
-def native_audio_config(services, role, model_path=None):
-    """Only the selected role changes; inspection is read-only, never inference."""
-    from yt2zh.managed_audio import inspect_audio
-    if role not in {"asr", "tts"}: raise ValueError("原生音频角色须为asr或tts")
-    report = inspect_audio(role, model_path)
-    if not report.get("available") or report.get("role") != role:
-        raise ValueError(report.get("error", "本机音频模型或运行时不可用"))
-    value = services.model_dump()
-    profile = {"id": "local-audio", "name": "App本机音频", "dialect": "managed_mlx_audio",
-        "base_url": "http://127.0.0.1/v1", "deployment": "local", "discovery": "disabled",
-        "max_upload_bytes": 100 * 1024 * 1024, "concurrency": 1,
-        "capabilities": {"asr": "declared", "tts": "declared", "voice_clone": "declared", "chat": "unsupported"}}
-    value["providers"] = [p for p in value["providers"] if p["id"] != "local-audio"] + [profile]
-    previous = value["roles"][role]
-    if previous.get("voice") is not None:
-        raise ValueError("内置Base音色克隆不使用预置音色，请先在配置中显式清除voice")
-    if role == "asr" and previous.get("timestamp_mode") == "word":
-        raise ValueError("本机Qwen3 ASR不提供独立词时，请显式清除word要求或选择外部ASR")
-    previous.update(provider_id="local-audio", model_id=report["model_id"],
-        local_model_path=report["model_path"], local_model_sha256=report["model_sha256"],
-        voice=None, quantization=None)
-    if role == "asr": previous["max_tokens"] = 16384
-    else:
-        previous["language"] = previous.get("language") or "zh"
-        if previous.get("temperature") is None: previous["temperature"] = .3
-    return type(services).model_validate(value)
-
-
 def _audio_from_args(services, args, *, new, output=None, subtitle=None):
     roles = ("asr", "tts") if output != "srt" else () if subtitle else ("asr",)
     for role in roles:
@@ -165,6 +140,28 @@ def _audio_from_args(services, args, *, new, output=None, subtitle=None):
             services = native_audio_config(services, role, path)
         elif choice == "external" and services.profile(role).dialect == "managed_mlx_audio":
             raise ValueError("请在配置中显式提供该角色的外部provider和model_id")
+    return services
+
+
+def _text_from_args(services, args, *, new, output):
+    roles = ("translate",) if output == "srt" else ("translate", "rewrite")
+    for role in roles:
+        if services.roles[role] is None:
+            continue
+        choice = getattr(args, role + "_execution", None)
+        path = getattr(args, "native_" + role + "_model_path", None)
+        external_model = getattr(args, role + "_model", None) or getattr(args, role + "_quantization", None)
+        if path and choice == "external" or (path or choice == "native") and external_model:
+            raise ValueError("不能同时选择本机文本模型和外部模型参数")
+        if path:
+            choice = "native"
+        if choice is None and new:
+            external = external_model or getattr(args, "lmstudio_base_url", None) or os.environ.get("LMSTUDIO_BASE_URL")
+            choice = "external" if external else "native"
+        if choice == "native":
+            services = native_text_config(services, role, path)
+        elif choice == "external" and services.profile(role).dialect == "managed_mlx_text":
+            raise ValueError("请在配置中显式选择该文本角色的外部服务和模型 ID")
     return services
 
 

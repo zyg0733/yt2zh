@@ -70,7 +70,7 @@ def _print_event(event: dict) -> None:
 
 
 def _resolve_backend(cli_value: str | None) -> str:
-    """Explicit mock only; external services are the normal execution mode."""
+    """Use the configured role bindings. A simulation must be explicit."""
     value = cli_value or os.environ.get("YT2ZH_BACKEND") or "omlx"
     if value not in ("omlx", "embedded", "mock"):
         raise ValueError("未知执行后端；不会回退演示数据")
@@ -102,9 +102,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["omlx", "mock"],
         default=None,
         help=(
-            "推理后端：omlx=正式能力配置（新任务默认App内置音频、LM Studio文本）；"
+            "新任务默认使用 App 内置模型完成识别、主译、时长改写和配音。omlx 是按角色配置执行的历史参数值；"
             "mock=显式假数据演示。"
-            "默认读环境变量 YT2ZH_BACKEND；各音频能力可独立选择native/external；演示须显式 --mock"
+            "默认读环境变量 YT2ZH_BACKEND；各角色可独立选择 native 或 external；演示须显式 --mock"
         ),
     )
     run.add_argument("--out", default=str(Path.home() / ".yt2zh" / "jobs"), help="与App共用的任务根目录")
@@ -130,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--review-before-tts", action="store_true", help="主译完成后等待明确校对确认，再生成配音")
     run.add_argument("--review-before-translate", action="store_true", help="识别或导入原文后等待校订及明确确认，再开始翻译")
     run.add_argument("--forced-alignment", choices=["dubbed", "source_and_dubbed"], help="使用App自带本机MLX服务对齐实际正文与音频")
-    run.add_argument("--alignment-model-path", help="已下载ForcedAligner绝对目录；不提供时检查LM Studio默认目录")
+    run.add_argument("--alignment-model-path", help="已下载ForcedAligner绝对目录；省略时查找已知本地模型目录")
     run.add_argument("--alignment-source-language", help="仅供源音对齐的语言（例如en），不改变ASR请求或已有转写缓存")
     run.add_argument("--alignment-resolution", choices=["strict_words", "word_groups", "word_or_phrase"], help="独立词/相邻词组/允许标记短语定位；新建本机对齐默认允许短语并报告警告")
     run.add_argument("--asr-model", help="oMLX ASR 模型 ID（新任务默认 Qwen3-ASR-1.7B-8bit）")
@@ -139,12 +139,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--native-asr-model-path", help="已下载Qwen3-ASR目录；不下载或转换权重")
     run.add_argument("--native-tts-model-path", help="已下载Qwen3-TTS Base含完整speech_tokenizer的目录")
     run.add_argument("--omlx-base-url", help="音频服务地址；默认读 OMLX_BASE_URL 或 localhost:8000/v1")
+    for role, title in (("translate", "主译"), ("rewrite", "时长改写")):
+        run.add_argument(f"--{role}-execution", choices=["native", "external"], help=f"{title}默认使用 App 内置 MLX，已有外部模型或地址可显式选择 external")
+        run.add_argument(f"--native-{role}-model-path", help=f"已下载的{title} Index safetensors 模型目录")
     run.add_argument("--lmstudio-base-url", help="文本服务地址；默认读 LMSTUDIO_BASE_URL 或 localhost:1234/v1")
     run.add_argument("--translate-model", help="主翻译模型实际 ID（本机默认 index-translate-9b）")
     run.add_argument("--tts-model", help="oMLX TTS 模型实际 ID（默认 Qwen3-TTS-12Hz-1.7B-Base-8bit）")
     run.add_argument("--rewrite-model", help="时长翻译模型实际 ID（本机默认 index-homura-9b；空字符串明确禁用时长改写）")
-    run.add_argument("--translate-quantization", type=str.upper, choices=sorted(GGUF_QUANTIZATIONS), help="主翻译 GGUF 量化估算提示（本机默认 Q4_K_S；不是驻留测量）")
-    run.add_argument("--rewrite-quantization", type=str.upper, choices=sorted(GGUF_QUANTIZATIONS), help="时长翻译 GGUF 量化估算提示（本机默认 Q4_K_S；不是驻留测量）")
+    run.add_argument("--translate-quantization", type=str.upper, choices=sorted(GGUF_QUANTIZATIONS), help="外部 LM Studio 主译的 GGUF 量化提示，用于估算内存")
+    run.add_argument("--rewrite-quantization", type=str.upper, choices=sorted(GGUF_QUANTIZATIONS), help="外部 LM Studio 时长改写的 GGUF 量化提示，用于估算内存")
     run.add_argument("--voice-ref-path", help="克隆参考 WAV 路径；未指定时从任务音轨提取")
     run.add_argument("--voice-ref-text", help="参考 WAV 对应的原语言文本；缺失时转写最终短片段")
     run.add_argument("--voice-ref-start-frame", type=int, help="参考选区开始帧（含），与结束帧同时提供")

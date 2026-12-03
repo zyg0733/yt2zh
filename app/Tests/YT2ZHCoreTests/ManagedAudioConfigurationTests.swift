@@ -13,6 +13,36 @@ final class ManagedAudioConfigurationTests: XCTestCase {
     private func native(_ role: InferenceRole = .asr) throws -> ProviderServiceConfig {
         try ManagedAudioConfiguration.applying(report(role), for: role, to: .localDual)
     }
+    func testLocalTextDraftBindsOnlyCheckedInputsAndKeepsLegacyRoutes() throws {
+        let original = BuiltInModels.draft
+        XCTAssertEqual(original.providers.map(\.id), ["local-audio", "local-text"])
+        XCTAssertThrowsError(try original.validate())
+        var value = original
+        for role in [InferenceRole.translate, .rewrite] {
+            let item = ManagedAudioInspection(role: role, available: true, modelPath: "/models/" + role.rawValue,
+                modelID: BuiltInModels.binding(for: role).modelID, modelSHA256: String(repeating: "c", count: 64),
+                capabilities: BuiltInModels.textProfile.capabilities, error: nil)
+            XCTAssertTrue(item.usable)
+            value = try BuiltInModels.applying(item, role: role, to: value)
+            let binding = try XCTUnwrap(value.roles[role])
+            XCTAssertNoThrow(try BuiltInModels.validateText(binding, role: role))
+            var invalid = binding; invalid.quantization = "Q4_K_S"
+            XCTAssertThrowsError(try BuiltInModels.validateText(invalid, role: role))
+            invalid = binding; invalid.contextOutput = .jsonSchema
+            XCTAssertThrowsError(try BuiltInModels.validateText(invalid, role: role))
+        }
+        let srt = BuiltInModels.submission(value, activeRoles: [.translate])
+        XCTAssertNoThrow(try srt.validate())
+        XCTAssertNil(srt.roles.rewrite)
+        XCTAssertEqual(srt.roles.translate.localModelPath, "/models/translate")
+        XCTAssertEqual(srt.roles.tts, ProviderServiceConfig.localDual.roles.tts)
+        XCTAssertEqual(try JSONDecoder().decode(ProviderServiceConfig.self,
+            from: JSONEncoder().encode(ProviderServiceConfig.localDual)), .localDual)
+        var impostor = BuiltInModels.textProfile; impostor.dialect = .openAICompatible
+        XCTAssertThrowsError(try impostor.validate())
+        impostor = BuiltInModels.textProfile; impostor.credentialEnv = "EXTERNAL_KEY"
+        XCTAssertThrowsError(try impostor.validate())
+    }
     func testAudioInspectionAppliesOnlyTheSelectedRole() throws {
         let original = ProviderServiceConfig.localDual
         let value = try native()

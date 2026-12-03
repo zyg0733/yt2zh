@@ -16,8 +16,9 @@ from urllib.parse import urlsplit, urlunsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 InferenceRole = Literal["asr", "translate", "rewrite", "tts"]
-Dialect = Literal["omlx", "lmstudio", "mlx_serve", "openai", "openai_compatible", "siliconflow", "managed_mlx_audio"]
+Dialect = Literal["omlx", "lmstudio", "mlx_serve", "openai", "openai_compatible", "siliconflow", "managed_mlx_audio", "managed_mlx_text"]
 CapabilityState = Literal["unknown", "declared", "verified", "unsupported"]
+MANAGED_TEXT_CONTEXT_VERSION = 3
 GGUF_QUANTIZATIONS = frozenset({"Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_1", "Q4_K_S", "Q4_K_M",
     "Q5_0", "Q5_1", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "F16", "BF16"})
 
@@ -101,6 +102,13 @@ class ProviderProfile(BaseModel):
                     or self.max_upload_bytes != 100 * 1024 * 1024
                     or self.capabilities.model_dump() != {"asr": "declared", "tts": "declared", "voice_clone": "declared", "chat": "unsupported"}):
                 raise ValueError("本机音频使用App受管传输，不能设置外部地址、密钥或并行度")
+        if self.dialect == "managed_mlx_text" or self.id == "local-text":
+            if (self.dialect != "managed_mlx_text" or self.id != "local-text"
+                    or self.base_url != "http://127.0.0.1/v1" or self.deployment != "local"
+                    or self.credential_env is not None or self.discovery != "disabled"
+                    or self.allow_insecure_http or self.concurrency != 1
+                    or self.capabilities.model_dump() != {"asr": "unsupported", "tts": "unsupported", "voice_clone": "unsupported", "chat": "declared"}):
+                raise ValueError("本机文本使用 App 内置运行环境和模型目录，不能设置外部地址、密钥或并行度")
         return self
 
     def credential(self) -> str:
@@ -153,7 +161,7 @@ class RoleBinding(BaseModel):
             if (not value or self.local_model_sha256 is None or not Path(value).is_absolute()
                     or value == "/" or any(p in {".", ".."} for p in value.split("/"))
                     or any(ord(c) < 32 or ord(c) == 127 for c in value)):
-                raise ValueError("本机音频须提供已检查的绝对模型目录与完整文件指纹")
+                raise ValueError("本机模型须提供已检查的绝对模型目录与完整文件指纹")
         return self
 
     @field_validator("quantization")
@@ -254,6 +262,13 @@ class ServiceConfig(BaseModel):
                     raise ValueError("本机音频仅支持已检查的Qwen3 ASR与Base克隆模型，不能用于文本或预置音色")
                 if role == "asr" and binding.timestamp_mode == "word":
                     raise ValueError("本机Qwen3 ASR不提供可靠词时，请使用独立字幕对齐能力")
+            elif profile.dialect == "managed_mlx_text":
+                from yt2zh.text_model import MODEL_IDS
+                if (role not in MODEL_IDS or binding.model_id != MODEL_IDS[role]
+                        or not binding.local_model_path or not binding.local_model_sha256
+                        or binding.quantization is not None or binding.language is not None or binding.voice is not None
+                        or binding.context_output == "json_schema"):
+                    raise ValueError("本机文本需要已检查的角色专用 Index 模型，仅支持提示词 JSON 和原生权重")
             elif binding.local_model_path is not None or binding.local_model_sha256 is not None:
                 raise ValueError("外部音频/文本服务不得携带本机模型目录或文件指纹")
             capability = "chat" if role in {"translate", "rewrite"} else role
@@ -318,11 +333,15 @@ class ServiceConfig(BaseModel):
         }
         if binding is not None and profile.dialect == "managed_mlx_audio":
             value["managed_execution_contract"] = {"worker": 2, "mlx_audio": "0.4.8", "mlx": "0.32.2", "mlx_lm": "0.32.2"}
+        if binding is not None and profile.dialect == "managed_mlx_text":
+            value["managed_execution_contract"] = {"worker": "yt2zh_text_v1", "mlx": "0.32.2", "mlx_lm": "0.32.2"}
+            if role == "translate":
+                value["managed_execution_contract"]["context_protocol"] = MANAGED_TEXT_CONTEXT_VERSION
         return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def upload_summary(self, *, clone_voice=True, realign_subtitles=False, forced_alignment=None) -> list[dict]:
         result = [{"role": role, "provider_id": self.profile(role).id,
-                 "destination": ("本机App内置MLX音频" if self.profile(role).dialect == "managed_mlx_audio" else self.profile(role).base_url),
+                 "destination": ({"managed_mlx_audio":"本机App内置MLX音频", "managed_mlx_text":"本机App内置MLX文本"}.get(self.profile(role).dialect, self.profile(role).base_url)),
                  "data_types": (["source_audio", "dubbed_audio"] if realign_subtitles else ["source_audio"]) if role == "asr" else
                  (["translated_text", "reference_audio", "reference_text"] if clone_voice else ["translated_text"]) if role == "tts" else
                  ["source_text", "translated_text", "duration_budget"] if role == "rewrite" else ["source_text", "context", "terms"]}

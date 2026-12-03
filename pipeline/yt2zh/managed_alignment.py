@@ -279,6 +279,8 @@ class NativeAlignmentClient(OmlxClient):
         finally: _CALL_LOCK.release()
 
     def _owned_open(self, request, read_timeout, max_bytes):
+        from yt2zh.managed_text import close_text_workers
+        close_text_workers()
         endpoint, token = worker_for(self.binding).start(self._check_cancel)
         from urllib.parse import urlsplit
         selected = urlsplit(endpoint)

@@ -12,7 +12,8 @@ from conftest import make_test_wav
 
 def arguments(tmp_path, *extra):
     return cli.build_parser().parse_args(["run", "/synthetic/source.wav", "--out", str(tmp_path / "jobs"),
-        "--asr-execution", "external", "--tts-execution", "external", *extra])
+        "--asr-execution", "external", "--tts-execution", "external",
+        "--translate-execution", "external", "--rewrite-execution", "external", *extra])
 
 
 def test_external_services_are_default_and_bad_environment_never_falls_back_to_mock(monkeypatch):

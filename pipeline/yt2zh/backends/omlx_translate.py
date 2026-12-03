@@ -19,7 +19,7 @@ from yt2zh.backends.base import (AuditedDurationText, DurationRewriteAudit,
 from yt2zh.backends.omlx_client import OmlxClient, OmlxError
 from yt2zh.errors import TranslationResponseMismatch
 from yt2zh.schemas import Segment
-from yt2zh.context_coverage import context_input
+from yt2zh.context_coverage import NATIVE_GLOSSARY_CANDIDATES, context_input
 from yt2zh.translation_glossary import canonical_glossary, term_in_text
 from yt2zh.text_review import reviewed_person_names
 
@@ -68,7 +68,8 @@ def _automatic_glossary(candidates: list[dict], source: str) -> tuple[list[dict]
 
     This is deliberately limited to the summary response. Caller-supplied fixed
     terms in translate/rewrite are never removed by this function. Both inputs
-    already have bounded sizes (20 * 256 characters; 12000 source characters).
+    already have bounded sizes. Preserve candidate order after grounding and
+    conflict checks, so an unusable suggestion cannot displace a valid term.
     """
     searchable = _TERM_JOINER.sub(" ", source)
     groups: dict[str, list[tuple[int, str, str]]] = {}
@@ -110,9 +111,12 @@ def _automatic_glossary(candidates: list[dict], source: str) -> tuple[list[dict]
                                for index, _, _ in entries)
             continue
         index, actual_source, translated = entries[0]
-        accepted.append({"en": actual_source, "zh": translated})
-        if actual_source != candidates[index]["en"].strip():
-            adjustments.append({"candidate_index": index, "action": "source_spelling_normalized", "reason": "source_word_break_or_case"})
+        if len(accepted) == 20:
+            adjustments.append({"candidate_index": index, "action": "omitted", "reason": "automatic_term_limit"})
+        else:
+            accepted.append({"en": actual_source, "zh": translated})
+            if actual_source != candidates[index]["en"].strip():
+                adjustments.append({"candidate_index": index, "action": "source_spelling_normalized", "reason": "source_word_break_or_case"})
         adjustments.extend({"candidate_index": index, "action": "omitted", "reason": "duplicate_same_translation"}
                            for index, _, _ in entries[1:])
     if not adjustments:
@@ -375,10 +379,10 @@ class OmlxTranslate:
             '只输出 JSON：{"summary": "…", "terms": []}。'
         )
         source = "\n\n".join(f"片段 {index}：{summary}" for index, summary in enumerate(summaries, 1))
-        data = self._context_completion(system, source)
+        data = self._context_completion(system, source, merge=True)
         return {"summary": data["summary"], "terms": []}
 
-    def _context_completion(self, system: str, source: str) -> dict:
+    def _context_completion(self, system: str, source: str, *, merge: bool = False) -> dict:
         response_format = None
         if self.context_output == "json_schema":
             response_format = {
@@ -395,6 +399,19 @@ class OmlxTranslate:
                     }, "required": ["summary", "terms"],
                 }},
             }
+        native_context = self.provider == "managed_mlx_text" and self.context_output == "prompt_json"
+        if native_context:
+            # The Index checkpoint follows its single-user constrained editing template.
+            if merge:
+                source = ("请将以下片段合并成一段简明中文摘要，覆盖每个片段的主题和重要限定。只处理给出的资料。"
+                          "这是摘要合并，不提取或列出术语。输出一个 JSON 对象，terms 必须为空数组 []，"
+                          "第二个字段 summary 填入合并后的中文。"
+                          '\n格式：{"terms":[],"summary":"合并后的中文摘要"}\n\n【各段摘要】\n' + source)
+            else:
+                source = ("请将以下资料整理成一份供字幕翻译使用的简体中文编辑记录，严格遵循所有约束要求。\n\n"
+                          "【源文】\n" + source + "\n\n【约束要求】\n" + system
+                          + '\n只输出一个 JSON 对象，开头必须是 {"summary":，结尾必须是 }。')
+            system = ""
         raw = self._chat(system, source, response_format=response_format, max_tokens=min(self.max_tokens, 2048))
         def unique_object(pairs):
             result = {}
@@ -404,7 +421,16 @@ class OmlxTranslate:
                 result[key] = value
             return result
         try:
-            if self.context_output == "json_schema":
+            if native_context:
+                try:
+                    data = json.loads(raw, object_pairs_hook=unique_object)
+                except json.JSONDecodeError as error:
+                    # A normal EOS can follow the complete terms array without
+                    # closing its containing object. Never complete field values.
+                    if error.pos != len(raw) or not raw.startswith("{") or not raw.endswith("]"):
+                        raise
+                    data = json.loads(raw + "}", object_pairs_hook=unique_object)
+            elif self.context_output == "json_schema":
                 data = json.loads(raw, object_pairs_hook=unique_object)
             else:
                 start = raw.index("{")
@@ -412,10 +438,14 @@ class OmlxTranslate:
                 data = json.loads(raw[start:end], object_pairs_hook=unique_object)
         except (ValueError, json.JSONDecodeError):
             raise OmlxError(f"{self.service_name} 摘要与术语未返回有效 JSON", execution_state="invalid_response") from None
+        # Some native checkpoints overproduce optional suggestions even after
+        # a normal stop. Validate every one before deciding which 20 to use.
+        max_candidates = NATIVE_GLOSSARY_CANDIDATES if native_context and not merge else 20
         if (not isinstance(data, dict) or set(data) != {"summary", "terms"}
                 or not isinstance(data.get("summary"), str) or not data["summary"].strip()
                 or len(data["summary"]) > 2048
-                or not isinstance(data.get("terms"), list) or len(data["terms"]) > 20
+                or not isinstance(data.get("terms"), list) or len(data["terms"]) > max_candidates
+                or (native_context and merge and data["terms"])
                 or any(not isinstance(term, dict) or not isinstance(term.get("en"), str)
                        or not isinstance(term.get("zh"), str) or set(term) != {"en", "zh"}
                        or not term["en"].strip() or not term["zh"].strip()

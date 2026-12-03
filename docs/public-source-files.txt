@@ -232,6 +232,8 @@ pipeline/tests/test_native_audio_supply_smoke.py
 pipeline/tests/test_native_audio_worker.py
 pipeline/tests/test_native_development.py
 pipeline/tests/test_native_memory_admission.py
+pipeline/tests/test_native_text_core.py
+pipeline/tests/test_native_text_worker.py
 pipeline/tests/test_omlx_backends.py
 pipeline/tests/test_output_quality.py
 pipeline/tests/test_output_quality_integration.py
@@ -288,6 +290,7 @@ pipeline/tests/test_task_core.py
 pipeline/tests/test_telemetry.py
 pipeline/tests/test_test_build_publication.py
 pipeline/tests/test_test_runners.py
+pipeline/tests/test_text_response.py
 pipeline/tests/test_text_review.py
 pipeline/tests/test_timing_evidence.py
 pipeline/tests/test_transcribe_split.py
@@ -342,9 +345,11 @@ pipeline/yt2zh/job.py
 pipeline/yt2zh/layered_context.py
 pipeline/yt2zh/managed_alignment.py
 pipeline/yt2zh/managed_audio.py
+pipeline/yt2zh/managed_text.py
 pipeline/yt2zh/media_inspection.py
 pipeline/yt2zh/media_manifest.py
 pipeline/yt2zh/model_discovery.py
+pipeline/yt2zh/native_services.py
 pipeline/yt2zh/pcm_windows.py
 pipeline/yt2zh/providers.py
 pipeline/yt2zh/quality.py
@@ -385,7 +390,10 @@ pipeline/yt2zh/subtitles.py
 pipeline/yt2zh/task_core.py
 pipeline/yt2zh/task_repository.py
 pipeline/yt2zh/telemetry.py
+pipeline/yt2zh/text_model.py
+pipeline/yt2zh/text_response.py
 pipeline/yt2zh/text_review.py
+pipeline/yt2zh/text_worker.py
 pipeline/yt2zh/timing_evidence.py
 pipeline/yt2zh/transcription_recovery.py
 pipeline/yt2zh/translation_fidelity.py
@@ -397,6 +405,7 @@ pipeline/yt2zh/word_timeline.py
 runtime/alignment.runtime.lock.json
 runtime/alignment.runtime.spec.json
 runtime/deno.entitlements
+runtime/licenses/MLX-Serve-LICENSE.txt
 runtime/licenses/deno-2.9.5/LICENSE.md
 runtime/licenses/sentencepiece-0.2.2/LICENSE
 runtime/licenses/tokenizers-0.23.2/LICENSE

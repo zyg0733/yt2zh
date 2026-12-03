@@ -38,7 +38,7 @@ import Foundation
             operations: [:], residency: .init(truth: "unknown", status: "not_probed", models: []), message: "synthetic")
     }
     static func options() -> JobOptions {
-        var value = JobOptions.default
+        var value = JobOptions.externalLocal
         value.omlxBaseURL = "http://audio.test:8000/v1"; value.lmstudioBaseURL = "http://text.test:1234/v1"
         return value
     }

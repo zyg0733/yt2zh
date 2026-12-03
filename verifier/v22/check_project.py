@@ -87,7 +87,7 @@ def main(argv=None):
                 compiler_cache=cache_report))
         counts = re.findall(r'Executed (\d+) tests?, with (\d+) failures?', text)
         actual = max((int(a) for a, b in counts if int(b) == 0), default=0)
-        checks.append(dict(name='swift_core_inventory', status='PASS' if code == 0 and actual == 653 else 'FAIL', tests=actual))
+        checks.append(dict(name='swift_core_inventory', status='PASS' if code == 0 and actual == 654 else 'FAIL', tests=actual))
     else:
         checks.append(dict(name='swift_core_tests', status='NOT_RUN', reason='Swift toolchain absent'))
 
@@ -105,7 +105,7 @@ def main(argv=None):
                            '--output', str(output / 'python-full')], timeout=1800)
         result_path = output / 'python-full/result.json'
         result = json.loads(result_path.read_text()) if result_path.exists() else {}
-        expected = dict(tests=4683, failures=0, errors=0, skipped=0)
+        expected = dict(tests=4734, failures=0, errors=0, skipped=0)
         checks.append(dict(name='python_full_counts', status='PASS' if result.get('status') == 'PASS'
             and result.get('totals') == expected else 'FAIL', totals=result.get('totals')))
     else:

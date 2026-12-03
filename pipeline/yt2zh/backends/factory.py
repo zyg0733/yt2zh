@@ -46,7 +46,7 @@ def build_backends(options: JobOptions) -> Backends:
         return mock_backends()
 
     if mode == "embedded":
-        raise ValueError("旧embedded后端已停用，请通过services独立配置内置音频或外部服务")
+        raise ValueError("旧embedded后端已停用，请通过 services 为识别、翻译、改写和配音选择 App 内置 MLX 或外部服务。")
 
     separator = None
     if options.separate_vocals and not (options.output == "srt" and options.subtitle_input_path):
@@ -70,6 +70,13 @@ def service_client(config, role):
     profile = config.profile(role)
     if profile is None:
         return None
+    if profile.dialect == "managed_mlx_text":
+        from yt2zh.managed_text import NativeTextClient
+        client = NativeTextClient(config.roles[role], role=role, base_url=profile.base_url, api_key="",
+                                  timeout=profile.timeout, normalize_base_url=False)
+        client.request_role = role
+        client.request_config_hash = config.role_fingerprint(role)
+        return client
     if profile.dialect == "managed_mlx_audio":
         from yt2zh.managed_audio import NativeAudioClient
         client = NativeAudioClient(config.roles[role], role=role, base_url=profile.base_url, api_key="",

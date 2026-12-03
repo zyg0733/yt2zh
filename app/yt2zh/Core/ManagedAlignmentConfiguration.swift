@@ -22,6 +22,12 @@ enum ManagedAlignmentConfiguration {
             audioTimeout: 600, maxUploadBytes: 16 * 1024 * 1024, concurrency: 1)
     }
     static func applying(_ report: ManagedAlignmentInspection, to configuration: ProviderServiceConfig) throws -> ProviderServiceConfig {
+        let result = try bindingDraft(report, to: configuration)
+        try result.validate()
+        return result
+    }
+
+    static func bindingDraft(_ report: ManagedAlignmentInspection, to configuration: ProviderServiceConfig) throws -> ProviderServiceConfig {
         guard report.usable, let path = report.modelPath, let digest = report.modelSHA256 else {
             throw ProviderConfigurationError.invalid(report.error ?? "本机对齐模型不可用，请检查已下载的模型目录。")
         }
@@ -43,7 +49,7 @@ enum ManagedAlignmentConfiguration {
         result.alignment = ProviderAlignmentBinding(providerID: providerID, modelID: modelID,
             protocol: .managedMLX, localModelPath: path, localModelSHA256: digest,
             sourceLanguage: configuration.alignment?.sourceLanguage, resolutionPolicy: resolutionPolicy)
-        try result.validate()
+        try result.alignment?.validate()
         return result
     }
 }

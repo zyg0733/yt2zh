@@ -30,8 +30,8 @@ import Foundation
     static func main() throws {
         let tests: [(String, () throws -> Void)] = [
             ("reference_processing_pointer_is_opt_in_roundtrips_and_rejects_non_sha", {
-                try check(try object(JobOptions.default)["voice_ref_processing"] == nil, "default task encoded a processing pointer")
-                var value = JobOptions.default
+                try check(try object(JobOptions.externalLocal)["voice_ref_processing"] == nil, "default task encoded a processing pointer")
+                var value = JobOptions.externalLocal
                 value.voiceRefPath = "/synthetic/processed.wav"; value.voiceRefProcessing = String(repeating: "a", count: 64)
                 value.voiceRefStartFrame = 0; value.voiceRefEndFrame = 32000; value.voiceRefToken = String(repeating: "b", count: 64)
                 let decoded = try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value))
@@ -41,8 +41,8 @@ import Foundation
                 catch is DecodingError {}
             }),
             ("manual_glossary_is_opt_in_and_survives_job_options_roundtrip", {
-                try check(try object(JobOptions.default)["manual_glossary"] == nil, "default job inherited a glossary")
-                var value = JobOptions.default
+                try check(try object(JobOptions.externalLocal)["manual_glossary"] == nil, "default job inherited a glossary")
+                var value = JobOptions.externalLocal
                 value.manualGlossary = [GlossaryEntry(en: "cloud", zh: "云")]
                 var decoded = try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value))
                 decoded.maxCharsPerLine = 32
@@ -51,12 +51,12 @@ import Foundation
                           "editing a different option dropped the fixed glossary snapshot")
             }),
             ("new_task_does_not_invent_confirmed_source_opening", {
-                let encoded = try object(JobOptions.default)
-                try check(JobOptions.default.sourceAudioHead == nil && encoded["source_audio_head"] == nil,
+                let encoded = try object(JobOptions.externalLocal)
+                try check(JobOptions.externalLocal.sourceAudioHead == nil && encoded["source_audio_head"] == nil,
                           "new task silently inherited an opening exclusion")
             }),
             ("confirmed_opening_roundtrips_without_altering_other_task_configuration", {
-                var payload = try object(JobOptions.default)
+                var payload = try object(JobOptions.externalLocal)
                 payload["source_audio_tail"] = ["source_sha256": String(repeating: "a", count: 64),
                     "start": 1073.11, "kind": "user_confirmed_non_speech"]
                 let before = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload))
@@ -76,7 +76,7 @@ import Foundation
             ("confirmed_opening_rejects_wrong_source_or_overlapping_tail", {
                 for sample in [(String(repeating: "b", count: 64), 1073.11), (String(repeating: "a", count: 64), 7.86),
                                (String(repeating: "a", count: 64), 7.0)] {
-                    var payload = try object(JobOptions.default)
+                    var payload = try object(JobOptions.externalLocal)
                     payload["source_audio_head"] = ["source_sha256": String(repeating: "a", count: 64), "end": 7.86, "kind": "user_confirmed_non_speech"]
                     payload["source_audio_tail"] = ["source_sha256": sample.0, "start": sample.1, "kind": "user_confirmed_non_speech"]
                     do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload)) }
@@ -85,7 +85,7 @@ import Foundation
                 }
             }),
             ("managed_audio_roles_keep_creation_and_preflight_identical_without_external_credentials", {
-                var value = JobOptions.default
+                var value = JobOptions.externalLocal
                 for role in [InferenceRole.asr, .tts] {
                     let report = ManagedAudioInspection(role: role, available: true, modelPath: "/synthetic/\(role.rawValue)",
                         modelID: ManagedAudioConfiguration.modelID(for: role), modelSHA256: String(repeating: "a", count: 64),
@@ -104,14 +104,14 @@ import Foundation
                           "native audio creation and resource preflight differ")
             }),
             ("forced_alignment_default_is_absent_and_does_not_rebind_asr", {
-                let encoded = try object(JobOptions.default)
-                try check(encoded["forced_alignment"] == nil && JobOptions.default.services.alignment == nil,
+                let encoded = try object(JobOptions.externalLocal)
+                try check(encoded["forced_alignment"] == nil && JobOptions.externalLocal.services.alignment == nil,
                           "new task automatically enabled an unverified alignment service")
-                try check(JobOptions.default.services.roles.asr.modelID == "Qwen3-ASR-1.7B-8bit", "aligner replaced ASR")
+                try check(JobOptions.externalLocal.services.roles.asr.modelID == "Qwen3-ASR-1.7B-8bit", "aligner replaced ASR")
             }),
             ("forced_alignment_modes_roundtrip_in_creation_and_preflight", {
                 for mode in ForcedAlignmentMode.allCases {
-                    var value = JobOptions.default
+                    var value = JobOptions.externalLocal
                     value.forcedAlignment = mode
                     value.services.alignment = ProviderAlignmentBinding(providerID: "audio", modelID: "Qwen3-ForcedAligner-0.6B-8bit", protocol: .omlxKnownText)
                     let decoded = try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value))
@@ -122,7 +122,7 @@ import Foundation
                 }
             }),
             ("managed_alignment_model_identity_survives_creation_and_preflight", {
-                var value = JobOptions.default
+                var value = JobOptions.externalLocal
                 value.forcedAlignment = .sourceAndDubbed
                 value.services = try ManagedAlignmentConfiguration.applying(
                     ManagedAlignmentInspection(available: true, modelPath: "/synthetic/Local Models/aligner",
@@ -143,13 +143,13 @@ import Foundation
                           "ephemeral worker credentials entered saved task options")
             }),
             ("forced_alignment_and_second_asr_are_mutually_exclusive", {
-                var value = JobOptions.default; value.forcedAlignment = .dubbed; value.realignSubtitles = true
+                var value = JobOptions.externalLocal; value.forcedAlignment = .dubbed; value.realignSubtitles = true
                 do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value)) }
                 catch DecodingError.dataCorrupted { return }
                 throw Failure(message: "two independent word-timing modes were both accepted")
             }),
             ("alignment_resolution_policy_survives_creation_and_preflight_without_rebinding_asr", {
-                var value = JobOptions.default
+                var value = JobOptions.externalLocal
                 value.forcedAlignment = .dubbed
                 let originalASR = value.services.roles.asr
                 value.services = try ManagedAlignmentConfiguration.applying(
@@ -169,18 +169,18 @@ import Foundation
                 }
             }),
             ("unknown_forced_alignment_mode_is_not_silently_disabled", {
-                var payload = try object(JobOptions.default); payload["forced_alignment"] = "automatic"
+                var payload = try object(JobOptions.externalLocal); payload["forced_alignment"] = "automatic"
                 do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload)) }
                 catch DecodingError.dataCorrupted { return }
                 throw Failure(message: "unknown alignment mode silently changed")
             }),
             ("new_task_does_not_invent_reviewed_source_tail", {
-                let encoded = try object(JobOptions.default)
-                try check(JobOptions.default.sourceAudioTail == nil && encoded["source_audio_tail"] == nil,
+                let encoded = try object(JobOptions.externalLocal)
+                try check(JobOptions.externalLocal.sourceAudioTail == nil && encoded["source_audio_tail"] == nil,
                           "new task silently inherited a reviewed source tail")
             }),
             ("reviewed_source_tail_survives_options_roundtrip_and_requests", {
-                var payload = try object(JobOptions.default)
+                var payload = try object(JobOptions.externalLocal)
                 payload["source_audio_tail"] = ["source_sha256": String(repeating: "a", count: 64),
                                                 "start": 1073.11, "kind": "user_confirmed_non_speech"]
                 let options = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload))
@@ -199,22 +199,33 @@ import Foundation
                     ["source_sha256": String(repeating: "a", count: 64), "start": -1.0, "kind": "user_confirmed_non_speech"]
                 ]
                 for tail in invalidTails {
-                    var payload = try object(JobOptions.default); payload["source_audio_tail"] = tail
+                    var payload = try object(JobOptions.externalLocal); payload["source_audio_tail"] = tail
                     do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload)) }
                     catch DecodingError.dataCorrupted { continue }
                     throw Failure(message: "unreviewed or unbound source tail accepted")
                 }
             }),
-            ("new_task_selects_four_models", {
-                let value = JobOptions.default
+            ("new_task_selects_and_binds_four_local_models", {
+                var value = JobOptions.default
+                for role in InferenceRole.allCases {
+                    let caps = ManagedAudioConfiguration.supports(role) ? ManagedAudioConfiguration.capabilities : BuiltInModels.textProfile.capabilities
+                    let report = ManagedAudioInspection(role: role, available: true, modelPath: "/synthetic/" + role.rawValue,
+                        modelID: BuiltInModels.binding(for: role).modelID, modelSHA256: String(repeating: "c", count: 64),
+                        capabilities: caps, error: nil)
+                    value.services = try BuiltInModels.applying(report, role: role, to: value.services)
+                }
+                let restored = try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value))
+                try check(restored == value && restored.services.providers.count == 2, "Local roles lost across task boundary")
+                try check(restored.services.roles.translate.contextOutput == .promptJSON && restored.services.roles.rewrite?.contextOutput == nil,
+                          "Invalid local text contract")
                 let encoded = try object(value)
                 try check(encoded["config_version"] as? Int == 2 && encoded["services"] != nil, "versioned service snapshot missing")
                 try check(encoded["asr_max_chars"] as? Int == 160 && encoded["translation_max_chars"] as? Int == 20
                           && encoded["max_chars_per_line"] as? Int == 20, "source defaults differ or generation budgets conflated with subtitles")
-                try check(value.asrModel == "Qwen3-ASR-1.7B-8bit", "ASR default differs")
+                try check(value.asrModel == "qwen3-asr", "ASR default differs")
                 try check(value.translateModel == "index-translate-9b", "translation default differs")
                 try check(value.rewriteModel == "index-homura-9b", "rewrite default differs")
-                try check(value.ttsModel == "Qwen3-TTS-12Hz-1.7B-Base-8bit", "TTS default differs")
+                try check(value.ttsModel == "qwen3-tts-base", "TTS default differs")
             }),
             ("legacy_task_without_version_is_rejected", {
                 do { _ = try legacyOptions() }
@@ -222,14 +233,14 @@ import Foundation
                 throw Failure(message: "legacy task silently migrated")
             }),
             ("current_configuration_omitted_source_budget_uses_new_character_default", {
-                var payload = try object(JobOptions.default)
+                var payload = try object(JobOptions.externalLocal)
                 payload.removeValue(forKey: "asr_max_chars")
                 let value = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload))
                 try check(value.asrMaxChars == 160 && value.maxCharsPerLine == 20 && value.translationMaxChars == 20,
                           "current configuration decode changed independent budget defaults")
             }),
             ("explicit_twenty_source_characters_survives_requests_and_roundtrip", {
-                var value = JobOptions.default
+                var value = JobOptions.externalLocal
                 value.asrMaxChars = 20
                 let decoded = try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value))
                 try check(decoded.asrMaxChars == 20 && decoded.translationMaxChars == 20 && decoded.maxCharsPerLine == 20,
@@ -244,13 +255,13 @@ import Foundation
                           "creation or preflight reinterpreted explicit source characters")
             }),
             ("task_requires_explicit_service_snapshot", {
-                var payload = try object(JobOptions.default); payload.removeValue(forKey: "services")
+                var payload = try object(JobOptions.externalLocal); payload.removeValue(forKey: "services")
                 do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload)) }
                 catch DecodingError.dataCorrupted { return }
                 throw Failure(message: "missing service snapshot silently defaulted")
             }),
             ("explicit_extensions_roundtrip", {
-                var value = JobOptions.default
+                var value = JobOptions.externalLocal
                 value.ttsModel = "custom-tts"; value.rewriteModel = "custom-rewrite"
                 value.voiceRefText = "A synthetic reference transcript."
                 let encoded = try object(value)
@@ -260,21 +271,21 @@ import Foundation
                 try check(try JSONDecoder().decode(JobOptions.self, from: JSONEncoder().encode(value)) == value, "extension roundtrip differs")
             }),
             ("explicit_null_extensions_decode_as_nil", {
-                var payload = try object(JobOptions.default)
+                var payload = try object(JobOptions.externalLocal)
                 payload["tts_model"] = NSNull(); payload["rewrite_model"] = NSNull(); payload["voice_ref_text"] = NSNull()
                 let value = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload))
                 try check(value.ttsModel == nil && value.rewriteModel == nil && value.voiceRefText == nil, "explicit null replaced by new defaults")
             }),
             ("tts_model_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.services.roles.tts.modelID = "another-tts"
-                try check(changed != JobOptions.default, "TTS change omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.services.roles.tts.modelID = "another-tts"
+                try check(changed != JobOptions.externalLocal, "TTS change omitted from Equatable")
             }),
             ("rewrite_model_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.services.roles.rewrite = nil
-                try check(changed != JobOptions.default, "rewrite fallback omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.services.roles.rewrite = nil
+                try check(changed != JobOptions.externalLocal, "rewrite fallback omitted from Equatable")
             }),
             ("reference_range_and_token_roundtrip_and_creation_match", {
-                var options = JobOptions.default
+                var options = JobOptions.externalLocal
                 options.voiceRefPath = "/tmp/reference.wav"; options.voiceRefStartFrame = 24000; options.voiceRefEndFrame = 96000
                 options.voiceRefToken = String(repeating: "a", count: 64)
                 let encoded = try object(options)
@@ -283,7 +294,7 @@ import Foundation
                 let create = try object(CreateJobRequest(url: "/tmp/source.wav", options: options))
                 let preflight = try object(RuntimePreflightRequest(options: options))
                 try check(create["options"] as? NSDictionary == preflight["options"] as? NSDictionary, "preflight and create selection differ")
-                var defaultWindow = JobOptions.default
+                var defaultWindow = JobOptions.externalLocal
                 defaultWindow.voiceRefPath = "/tmp/long-reference.wav"; defaultWindow.voiceRefText = "Only these eight seconds."
                 defaultWindow.voiceRefToken = String(repeating: "d", count: 64)
                 let report = VoiceReferenceInspection(schemaVersion: 1, scope: "reference_pcm_not_voice_quality", durationSeconds: 20,
@@ -303,25 +314,25 @@ import Foundation
                 for patch: [String: Any] in [["voice_ref_start_frame": 0], ["voice_ref_start_frame": 1, "voice_ref_end_frame": 0],
                     ["voice_ref_token": "invalid"], ["voice_ref_start_frame": true, "voice_ref_end_frame": 100],
                     ["voice_ref_start_frame": "0", "voice_ref_end_frame": 100]] {
-                    var payload = try object(JobOptions.default); payload["voice_ref_path"] = "/tmp/ref.wav"; payload.merge(patch) { _, new in new }
+                    var payload = try object(JobOptions.externalLocal); payload["voice_ref_path"] = "/tmp/ref.wav"; payload.merge(patch) { _, new in new }
                     do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload)) }
                     catch { continue }
                     throw Failure(message: "invalid reference range decoded")
                 }
             }),
             ("reference_selection_changes_option_identity_without_mutating_snapshot", {
-                var options = JobOptions.default; options.voiceRefPath = "/tmp/ref.wav"; options.voiceRefStartFrame = 0; options.voiceRefEndFrame = 8000
+                var options = JobOptions.externalLocal; options.voiceRefPath = "/tmp/ref.wav"; options.voiceRefStartFrame = 0; options.voiceRefEndFrame = 8000
                 let saved = options; options.voiceRefStartFrame = 1000; options.voiceRefEndFrame = 9000
                 try check(saved != options && saved.voiceRefStartFrame == 0, "range identity or submitted snapshot lost")
                 options = saved; options.voiceRefToken = String(repeating: "b", count: 64)
                 try check(saved != options, "inspection token omitted from identity")
             }),
             ("reference_text_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.voiceRefText = "Synthetic reference."
-                try check(changed != JobOptions.default, "reference text omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.voiceRefText = "Synthetic reference."
+                try check(changed != JobOptions.externalLocal, "reference text omitted from Equatable")
             }),
             ("creation_and_preflight_encode_same_configuration", {
-                var submitted = JobOptions.default
+                var submitted = JobOptions.externalLocal
                 submitted.voiceRefPath = "/synthetic/reference.wav"; submitted.voiceRefText = "A reference transcript."
                 submitted.omlxBaseURL = "http://localhost:8000/v1"
                 let create = try object(CreateJobRequest(url: "/synthetic/source.wav", options: submitted))
@@ -335,26 +346,26 @@ import Foundation
                 try check(creationOptions["voice_ref_text"] as? String == submitted.voiceRefText, "create drops reference text")
             }),
             ("submitted_option_snapshot_preserves_extensions", {
-                var edited = JobOptions.default
+                var edited = JobOptions.externalLocal
                 edited.voiceRefText = "Original synthetic reference."
                 let submitted = edited
                 edited.ttsModel = nil; edited.rewriteModel = nil; edited.voiceRefText = "Changed reference."
-                try check(submitted.ttsModel == JobOptions.default.ttsModel && submitted.rewriteModel == JobOptions.default.rewriteModel, "snapshot models mutated")
+                try check(submitted.ttsModel == JobOptions.externalLocal.ttsModel && submitted.rewriteModel == JobOptions.externalLocal.rewriteModel, "snapshot models mutated")
                 try check(submitted.voiceRefText == "Original synthetic reference.", "snapshot transcript mutated")
                 try check(submitted != edited, "snapshot identity does not distinguish edits")
             }),
             ("unknown_task_config_version_is_rejected", {
-                var payload = try object(JobOptions.default); payload["config_version"] = 3
+                var payload = try object(JobOptions.externalLocal); payload["config_version"] = 3
                 do { _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload)) }
                 catch DecodingError.dataCorrupted { return }
                 throw Failure(message: "unknown config version silently accepted")
             }),
             ("new_task_explicitly_selects_lmstudio_and_quantization", {
-                let value = JobOptions.default
+                let value = JobOptions.externalLocal
                 try check(value.textBackend == .lmstudio && value.translateQuantization == "Q4_K_S" && value.rewriteQuantization == "Q4_K_S", "new text route or GGUF specs missing")
             }),
             ("dual_service_configuration_roundtrips", {
-                var value = JobOptions.default
+                var value = JobOptions.externalLocal
                 value.omlxBaseURL = "http://localhost:8000/v1"; value.lmstudioBaseURL = "http://localhost:1234/v1"
                 let encoded = try object(value)
                 try check(encoded["text_backend"] as? String == "lmstudio", "text route omitted")
@@ -371,23 +382,23 @@ import Foundation
                           "selected MLX-Serve route or independent audio route was lost")
             }),
             ("text_service_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.services.roles.translate.providerID = "audio"
-                try check(changed != JobOptions.default, "text route omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.services.roles.translate.providerID = "audio"
+                try check(changed != JobOptions.externalLocal, "text route omitted from Equatable")
             }),
             ("lmstudio_endpoint_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.services.providers[1].baseURL = "https://another.test/v1"
-                try check(changed != JobOptions.default, "LM endpoint omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.services.providers[1].baseURL = "https://another.test/v1"
+                try check(changed != JobOptions.externalLocal, "LM endpoint omitted from Equatable")
             }),
             ("translate_quantization_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.services.roles.translate.quantization = "Q8_0"
-                try check(changed != JobOptions.default, "translate quantization omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.services.roles.translate.quantization = "Q8_0"
+                try check(changed != JobOptions.externalLocal, "translate quantization omitted from Equatable")
             }),
             ("rewrite_quantization_change_invalidates_option_identity", {
-                var changed = JobOptions.default; changed.services.roles.rewrite?.quantization = nil
-                try check(changed != JobOptions.default, "rewrite quantization omitted from Equatable")
+                var changed = JobOptions.externalLocal; changed.services.roles.rewrite?.quantization = nil
+                try check(changed != JobOptions.externalLocal, "rewrite quantization omitted from Equatable")
             }),
             ("unsupported_text_backend_rejects_saved_configuration", {
-                var payload = try object(JobOptions.default); payload["text_backend"] = "unsupported"
+                var payload = try object(JobOptions.externalLocal); payload["text_backend"] = "unsupported"
                 do {
                     _ = try JSONDecoder().decode(JobOptions.self, from: JSONSerialization.data(withJSONObject: payload))
                 } catch DecodingError.dataCorrupted { return }

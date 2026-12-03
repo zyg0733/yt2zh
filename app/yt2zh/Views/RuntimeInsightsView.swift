@@ -121,7 +121,7 @@ struct RuntimeCapabilitiesPanel: View {
     @AppStorage(OmlxSettings.baseURLDefaultsKey) private var configuredBaseURL = OmlxSettings.defaultBaseURL
     @AppStorage(LmstudioSettings.baseURLDefaultsKey) private var configuredTextBaseURL = LmstudioSettings.defaultBaseURL
     private var options: JobOptions {
-        var value = JobOptions.default
+        var value = JobOptions.externalLocal
         value.omlxBaseURL = DevelopmentTestSession.isRequested ? OmlxSettings.defaultBaseURL : configuredBaseURL
         value.lmstudioBaseURL = DevelopmentTestSession.isRequested ? LmstudioSettings.defaultBaseURL : configuredTextBaseURL
         return value

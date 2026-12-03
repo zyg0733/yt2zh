@@ -546,7 +546,7 @@ final class AudioInspectionProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
-            guard let url = request.url, url.path == "/audio/inspect", request.httpMethod == "POST",
+            guard let url = request.url, ["/audio/inspect", "/text/inspect"].contains(url.path), request.httpMethod == "POST",
                   request.value(forHTTPHeaderField: "X-YT2ZH-Token") == "isolated-test",
                   request.value(forHTTPHeaderField: "Content-Type") == "application/json",
                   request.value(forHTTPHeaderField: "Authorization") == nil,
@@ -562,13 +562,18 @@ final class AudioInspectionProtocol: URLProtocol, @unchecked Sendable {
             }
             guard let body = try JSONSerialization.jsonObject(with: bytes) as? [String: String],
                   Set(body.keys).isSubset(of: ["role", "model_path"]), let role = body["role"],
-                  role == "asr" || role == "tts" else { throw URLError(.badServerResponse) }
+                  let kind = InferenceRole(rawValue: role),
+                  url.path == (ManagedAudioConfiguration.supports(kind) ? "/audio/inspect" : "/text/inspect") else { throw URLError(.badServerResponse) }
             let sample = body["model_path"] ?? "automatic"
             Self.counts.add(sample)
             var response: [String: Any] = ["role": role, "available": true,
                 "model_path": "/synthetic/\(role)", "model_id": role == "asr" ? "qwen3-asr" : "qwen3-tts-base",
                 "model_sha256": String(repeating: "a", count: 64),
                 "capabilities": ["chat": "unsupported", "asr": "declared", "tts": "declared", "voice_clone": "declared"]]
+            if url.path == "/text/inspect" {
+                response["model_id"] = kind == .translate ? "index-translate-9b" : "index-homura-9b"
+                response["capabilities"] = ["chat": "declared", "asr": "unsupported", "tts": "unsupported", "voice_clone": "unsupported"]
+            }
             if sample == "missing" { response = ["role": role, "available": false, "error": "未找到模型"] }
             if sample == "wrong-role" { response["role"] = role == "asr" ? "tts" : "asr"; response["available"] = false }
             if sample == "bad-hash" { response["model_sha256"] = "bad" }
@@ -719,6 +724,10 @@ struct ClientRegression {
         guard audioASR.usable, audioASR.role == .asr, audioASR.modelID == "qwen3-asr" else { throw URLError(.badServerResponse) }
         let audioTTS = try await audioClient.inspectAudio(role: .tts, modelPath: "/synthetic/local-tts")
         guard audioTTS.usable, audioTTS.role == .tts, audioTTS.modelID == "qwen3-tts-base" else { throw URLError(.badServerResponse) }
+        for role in [InferenceRole.translate, .rewrite] {
+            let text = try await audioClient.inspectModel(role: role)
+            guard text.usable, text.role == role, text.modelID == BuiltInModels.binding(for: role).modelID else { throw URLError(.badServerResponse) }
+        }
         let missingAudio = try await audioClient.inspectAudio(role: .asr, modelPath: "missing")
         guard !missingAudio.available, !missingAudio.usable, missingAudio.error == "未找到模型" else { throw URLError(.badServerResponse) }
         for sample in ["wrong-role", "bad-hash", "verified"] {

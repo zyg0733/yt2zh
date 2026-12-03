@@ -10,6 +10,8 @@ enum ProviderDialect: String, Codable, CaseIterable, Sendable {
     case mlxServe = "mlx_serve"
     case openAICompatible = "openai_compatible"
     case managedMLXAudio = "managed_mlx_audio"
+    case managedMLXText = "managed_mlx_text"
+    var isBuiltIn: Bool { self == .managedMLXAudio || self == .managedMLXText }
     var displayName: String {
         switch self {
         case .omlx: "oMLX"
@@ -19,6 +21,7 @@ enum ProviderDialect: String, Codable, CaseIterable, Sendable {
         case .siliconflow: "SiliconFlow"
         case .openAICompatible: "OpenAI 兼容服务"
         case .managedMLXAudio: "App 内置 MLX 音频"
+        case .managedMLXText: "App 内置 MLX 文本"
         }
     }
 }
@@ -123,6 +126,14 @@ struct ProviderProfile: Codable, Equatable, Sendable, Identifiable {
         _ = try ProviderEndpointPolicy.resolve(baseURL, deployment: deployment, allowInsecureHTTP: allowInsecureHTTP)
         if dialect == .mlxServe && (deployment != .local || discovery == .disabled || maxUploadBytes > 25_000_000) {
             throw ProviderConfigurationError.invalid("MLX-Serve 使用本机服务，需要读取模型清单；单次上传上限为 25 MB。")
+        }
+        if id == BuiltInModels.textProfile.id || dialect == .managedMLXText {
+            guard id == BuiltInModels.textProfile.id, dialect == .managedMLXText,
+                  baseURL == ManagedAudioConfiguration.logicalBaseURL, deployment == .local,
+                  credentialEnv == nil, discovery == .disabled, !allowInsecureHTTP, concurrency == 1,
+                  capabilities == BuiltInModels.textProfile.capabilities else {
+                throw ProviderConfigurationError.invalid("内置文本模型使用 App 的本机执行环境。")
+            }
         }
         if id == ManagedAudioConfiguration.providerID || dialect == .managedMLXAudio {
             guard id == ManagedAudioConfiguration.providerID, dialect == .managedMLXAudio,
@@ -266,7 +277,7 @@ struct ProviderRoleBinding: Codable, Equatable, Sendable {
         if localModelPath != nil || localModelSHA256 != nil {
             guard ManagedAlignmentConfiguration.validModelPath(localModelPath),
                   ManagedAlignmentConfiguration.validDigest(localModelSHA256) else {
-                throw ProviderConfigurationError.invalid("本机音频模型目录与校验值必须完整有效，请重新检查模型。")
+                throw ProviderConfigurationError.invalid("本机模型目录与校验值必须完整有效，请重新检查模型。")
             }
         }
     }
@@ -351,8 +362,10 @@ struct ProviderServiceConfig: Codable, Equatable, Sendable {
             }
             if profile.dialect == .managedMLXAudio {
                 try ManagedAudioConfiguration.validate(binding, for: role)
+            } else if profile.dialect == .managedMLXText {
+                try BuiltInModels.validateText(binding, role: role)
             } else if binding.localModelPath != nil || binding.localModelSHA256 != nil {
-                throw ProviderConfigurationError.invalid("本机模型目录与校验值只能用于 App 内置音频，不能发送给外部服务。")
+                throw ProviderConfigurationError.invalid("本机模型目录与校验值只能用于 App 内置模型，不能发送给外部服务。")
             }
             guard profile.id != ManagedAlignmentConfiguration.providerID else {
                 throw ProviderConfigurationError.invalid("本机字幕对齐配置仅用于 App 内置对齐，不能供识别、翻译或配音角色使用。")

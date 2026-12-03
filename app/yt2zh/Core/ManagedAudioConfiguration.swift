@@ -92,13 +92,13 @@ struct ManagedAudioInspection: Decodable, Equatable, Sendable {
         case modelPath = "model_path", modelID = "model_id", modelSHA256 = "model_sha256"
     }
     var usable: Bool {
-        guard ManagedAudioConfiguration.supports(role), available,
-              modelID == ManagedAudioConfiguration.modelID(for: role),
+        guard available, modelID == BuiltInModels.binding(for: role).modelID,
               ManagedAlignmentConfiguration.validModelPath(modelPath),
               ManagedAlignmentConfiguration.validDigest(modelSHA256),
               error?.isEmpty ?? true, let capabilities else { return false }
         let values = [capabilities.chat, capabilities.asr, capabilities.tts, capabilities.voiceClone]
         guard !values.contains(.verified), capabilities.state(for: role) == .declared else { return false }
+        if !ManagedAudioConfiguration.supports(role) { return capabilities == BuiltInModels.textProfile.capabilities }
         return role != .tts || capabilities.voiceClone == .declared
     }
 }
@@ -112,5 +112,76 @@ struct ManagedAudioSetupState: Equatable {
     mutating func setPending(_ value: Bool, for role: InferenceRole) {
         if role == .asr { asrPending = value }
         else if role == .tts { ttsPending = value }
+    }
+}
+
+/// New drafts carry the chosen local engine before the Model Center binds a checked
+/// directory. Only a validated snapshot for the requested output is sent to the sidecar.
+enum BuiltInModels {
+    static let textProfile = ProviderProfile(id: "local-text", name: "本机文本", dialect: .managedMLXText,
+        baseURL: ManagedAudioConfiguration.logicalBaseURL, deployment: .local, discovery: .disabled,
+        capabilities: ProviderCapabilities(chat: .declared, asr: .unsupported, tts: .unsupported, voiceClone: .unsupported))
+
+    static func binding(for role: InferenceRole) -> ProviderRoleBinding {
+        switch role {
+        case .asr: ProviderRoleBinding(providerID: ManagedAudioConfiguration.providerID, modelID: "qwen3-asr", maxTokens: 16384)
+        case .translate: ProviderRoleBinding(providerID: textProfile.id, modelID: "index-translate-9b", temperature: 0, contextOutput: .promptJSON)
+        case .rewrite: ProviderRoleBinding(providerID: textProfile.id, modelID: "index-homura-9b", temperature: 0.3)
+        case .tts: ProviderRoleBinding(providerID: ManagedAudioConfiguration.providerID, modelID: "qwen3-tts-base", language: "zh", temperature: 0.3)
+        }
+    }
+
+    static var draft: ProviderServiceConfig {
+        ProviderServiceConfig(providers: [ManagedAudioConfiguration.profile, textProfile],
+            roles: ProviderRoles(asr: binding(for: .asr), translate: binding(for: .translate),
+                                 rewrite: binding(for: .rewrite), tts: binding(for: .tts)))
+    }
+
+    static func validateText(_ binding: ProviderRoleBinding, role: InferenceRole) throws {
+        guard role == .translate || role == .rewrite, binding.providerID == textProfile.id,
+              binding.modelID == self.binding(for: role).modelID,
+              ManagedAlignmentConfiguration.validModelPath(binding.localModelPath),
+              ManagedAlignmentConfiguration.validDigest(binding.localModelSHA256),
+              binding.quantization == nil, binding.voice == nil, binding.language == nil,
+              binding.prompt == nil, binding.timestampMode == nil,
+              binding.contextOutput == nil || (role == .translate && binding.contextOutput == .promptJSON) else {
+            throw ProviderConfigurationError.invalid("请检查所选的 \(role.displayName) 模型及其本地权重。")
+        }
+    }
+
+    static func applying(_ report: ManagedAudioInspection, role: InferenceRole,
+                         to config: ProviderServiceConfig) throws -> ProviderServiceConfig {
+        if ManagedAudioConfiguration.supports(role) {
+            return try ManagedAudioConfiguration.applying(report, for: role, to: config)
+        }
+        guard report.usable, report.role == role, var selected = config.roles[role],
+              selected.providerID == textProfile.id else {
+            throw ProviderConfigurationError.invalid(report.error ?? "请选择内置文本模型后重新检查。")
+        }
+        selected.localModelPath = report.modelPath
+        selected.localModelSHA256 = report.modelSHA256
+        try validateText(selected, role: role)
+        var result = config
+        result.roles[role] = selected
+        return result
+    }
+
+    /// Schema V9 requires ASR/translation/TTS bindings even on an SRT-only request.
+    /// Supply the previous inert snapshot for unused, unchecked roles. Active roles
+    /// remain exactly as selected. Omit unreferenced endpoints from the request.
+    static func submission(_ draft: ProviderServiceConfig, activeRoles: Set<InferenceRole>) -> ProviderServiceConfig {
+        var result = draft
+        for role in InferenceRole.allCases where !activeRoles.contains(role) {
+            if role == .rewrite { result.roles.rewrite = nil; continue }
+            guard result.profile(for: role)?.dialect.isBuiltIn == true,
+                  result.roles[role]?.localModelSHA256 == nil,
+                  let unused = ProviderServiceConfig.localDual.roles[role],
+                  let profile = ProviderServiceConfig.localDual.profile(for: role) else { continue }
+            if !result.providers.contains(where: { $0.id == profile.id }) { result.providers.append(profile) }
+            result.roles[role] = unused
+        }
+        let referenced = Set(InferenceRole.allCases.compactMap { result.roles[$0]?.providerID } + [result.alignment?.providerID].compactMap { $0 })
+        result.providers.removeAll { !referenced.contains($0.id) }
+        return result
     }
 }

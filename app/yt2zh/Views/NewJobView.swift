@@ -19,14 +19,13 @@ struct NewJobView: View {
     @State private var options = JobOptions.default
     private enum Page: String, CaseIterable {
         case media = "来源与输出"
-        case services = "模型与服务"
+        case services = "模型中心"
         case advanced = "处理参数"
     }
     @State private var page = Page.media
     @State private var showQualityGuide = false
     @State private var isCreating = false
     @State private var alignmentSetupPending = false
-    @State private var audioSetupPending = true
     @State private var validationError: String?
     @State private var createError: String?
     @State private var glossaryError: String?
@@ -85,6 +84,12 @@ struct NewJobView: View {
             validationError = nil
             createError = nil
             options.subtitleInputPath = nil
+        }
+        .task(id: (store.connectionIdentity?.uuidString ?? "") + localRoles.map(\.rawValue).joined(separator: ",")) {
+            for role in localRoles {
+                guard !Task.isCancelled else { return }
+                await store.inspectLocalModel(role)
+            }
         }
         .task(id: inspectionKey) { await inspectLocalSource() }
         .onDisappear { inspection.cancel(); reference.cancel() }
@@ -185,13 +190,13 @@ struct NewJobView: View {
         Form {
             Section("执行方式") {
                 Picker("推理后端", selection: $options.backendMode) {
-                    Text("本机与外部推理能力").tag(BackendMode.omlx)
+                    Text("本机模型").tag(BackendMode.omlx)
                     Text("Mock 演示").tag(BackendMode.mock)
                 }
             }
             if options.backendMode == .omlx {
                 ProviderConfigurationView(configuration: $options.services,
-                        alignmentSetupPending: $alignmentSetupPending, audioSetupPending: $audioSetupPending,
+                        alignmentSetupPending: $alignmentSetupPending,
                         activeRoles: activeRoles, showsAlignment: !subtitleOnly)
                 if !subtitleOnly, options.services.alignment != nil {
                     Section("对齐范围") {
@@ -222,8 +227,8 @@ struct NewJobView: View {
                 }
             }
             if !subtitleOnly { Section("模型与内存预检") {
-                if options.backendMode == .omlx && audioSetupPending {
-                    Text("请先完成当前所选音频能力的模型检查或外部服务配置，再检查本次任务资源。")
+                if options.backendMode == .omlx && !uncheckedRoles.isEmpty {
+                    Text("先检查本任务所用模型，再查看资源用量。")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if options.backendMode == .mock || options.services.usesOnlyLoopbackProviders {
                     RuntimePreflightPanel(options: effectiveOptions)
@@ -281,7 +286,7 @@ struct NewJobView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
 
-                    Text("填写所选服务实际接受的模型 ID。模型清单可选，能力声明仍需实际验证。")
+                    Text("模型中心会列出本任务所用的本机模型和已选外部服务。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -559,7 +564,7 @@ struct NewJobView: View {
             Text("本次模型配置").font(.headline)
             if activeRoles.contains(.asr) {
                 presetRow(title: "语音识别", detail: options.services.roles.asr.modelID,
-                    note: usesImportedSubtitles ? "用于需要识别的参考音频或配音后定位" : "分段与词级时间信息取决于模型与服务返回")
+                    note: usesImportedSubtitles ? "用于需要识别的参考音频或配音后定位" : "识别结果可在原文校对中定位")
                 Divider()
             }
             presetRow(
@@ -576,7 +581,7 @@ struct NewJobView: View {
                     note: "Base 模型需要可用参考；未填原文的短参考会独立转写")
             }
             Divider()
-            Text("模型安装与加载由对应服务管理。本项目保存请求配置，不保存模型权重。")
+            Text("内置模型在使用时加载；可在模型中心查看权重位置。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -598,15 +603,6 @@ struct NewJobView: View {
             options.backendMode = .mock; options.mock = true; options.output = .wav
             options.separateVocals = false; options.cloneVoice = false
             return
-        }
-        options.services.providers[0].baseURL = OmlxSettings.effectiveBaseURL
-        options.services.providers[1].baseURL = LmstudioSettings.effectiveBaseURL
-        for index in options.services.providers.indices {
-            if let host = URLComponents(string: options.services.providers[index].baseURL)?.host,
-               !ProviderEndpointPolicy.isLoopback(host) {
-                options.services.providers[index].deployment = .remote
-                options.services.providers[index].discovery = .disabled
-            }
         }
         if let prefill = store.newJobPrefillURL {
             urlText = prefill
@@ -703,6 +699,8 @@ struct NewJobView: View {
             value.voiceRefPath = path
             value.bindInspectedReference(report)
         }
+        if value.backendMode == .mock { value.services = .localDual }
+        else if let resolved = try? resolvedServices() { value.services = resolved }
         if let canonical = try? value.services.canonicalized() { value.services = canonical }
         value.asrModel = value.services.roles.asr.modelID
         value.translateModel = value.services.roles.translate.modelID
@@ -715,13 +713,12 @@ struct NewJobView: View {
 
     private var serviceConfigurationError: String? {
         guard options.backendMode == .omlx else { return nil }
-        if audioSetupPending && activeRoles.contains(where: ManagedAudioConfiguration.supports) {
-            let roles = activeRoles.filter(ManagedAudioConfiguration.supports).map(\.displayName).joined(separator: "、")
-            return "请检查\(roles)的本机模型，或为相应角色选择外部服务。"
+        if !uncheckedRoles.isEmpty {
+            return "请在模型中心检查" + uncheckedRoles.map(\.displayName).joined(separator: "、") + "的本机权重。"
         }
         if !subtitleOnly && alignmentSetupPending { return "请完成本机对齐模型检查，或将字幕时间定位服务设为未启用。" }
         do {
-            try options.services.validate(cloneVoice: subtitleOnly ? nil : options.cloneVoice)
+            try resolvedServices().validate(cloneVoice: subtitleOnly ? nil : options.cloneVoice)
             if subtitleOnly { return nil }
             if options.forcedAlignment != nil && options.services.alignment == nil { return "请先配置已知文本对齐服务。" }
             if options.forcedAlignment != nil && options.realignSubtitles { return "已知文本强制对齐与二次识别词时间不能同时选择。" }
@@ -762,6 +759,23 @@ struct NewJobView: View {
     private var activeRoles: [InferenceRole] {
         if !subtitleOnly { return InferenceRole.allCases }
         return usesImportedSubtitles ? [.translate] : [.asr, .translate]
+    }
+    private var localRoles: [InferenceRole] {
+        guard options.backendMode == .omlx else { return [] }
+        return activeRoles.filter { options.services.profile(for: $0)?.dialect.isBuiltIn == true }
+    }
+    private var uncheckedRoles: [InferenceRole] {
+        localRoles.filter { store.modelChecks[$0]?.report?.usable != true }
+    }
+    private func resolvedServices() throws -> ProviderServiceConfig {
+        var result = options.services
+        for role in localRoles {
+            guard let report = store.modelChecks[role]?.report, report.usable else {
+                throw ProviderConfigurationError.invalid("请检查" + role.displayName + "模型。")
+            }
+            result = try BuiltInModels.applying(report, role: role, to: result)
+        }
+        return BuiltInModels.submission(result, activeRoles: Set(activeRoles))
     }
     private var inspectionSource: String? {
         if requestedOutput == .srt, !isStandaloneSubtitle, let path = options.subtitleInputPath { return path }

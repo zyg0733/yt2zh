@@ -346,8 +346,8 @@ struct JobOptions: Codable, Sendable, Equatable {
         case omlxBaseURL = "omlx_base_url"
     }
 
-    /// 新建任务使用版本化四角色服务；未提供版本的任务明确拒绝。
-    static let `default` = JobOptions(
+    /// Explicit external service preset, also used by the isolated Mock runtime.
+    static let externalLocal = JobOptions(
         quality: .default,
         separateVocals: false,
         cloneVoice: true,
@@ -367,6 +367,17 @@ struct JobOptions: Codable, Sendable, Equatable {
         translateQuantization: "Q4_K_S",
         rewriteQuantization: "Q4_K_S"
     )
+
+    /// Editable local-first draft; model paths come exclusively from live inspection.
+    static var `default`: JobOptions {
+        var options = Self.externalLocal
+        options.services = BuiltInModels.draft
+        options.asrModel = options.services.roles.asr.modelID
+        options.ttsModel = options.services.roles.tts.modelID
+        options.translateQuantization = nil
+        options.rewriteQuantization = nil
+        return options
+    }
 
     init(quality: Quality, separateVocals: Bool, cloneVoice: Bool, voiceRefPath: String?,
          ttsBackend: TTSBackend, asrModel: String, translateModel: String,

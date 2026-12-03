@@ -108,6 +108,35 @@ def test_unknown_leaf_stops_resume_and_upstream_edits_until_explicit_authorizati
     assert len(backend.leaves) == 2 + result["context_coverage"]["chunk_count"] - 1
 
 
+def test_native_oversupply_audit_survives_layer_storage_and_resume(recorded, monkeypatch):
+    ctx, backend = recorded
+    source = source_rows()
+    summarize_leaf = backend.summarize_context_chunk
+    def leaf(text):
+        result = summarize_leaf(text)
+        candidates = [{"en": "word", "zh": "词"}] * 22
+        result["terms"] = candidates[:1]
+        result["glossary_validation"] = {
+            "origin": "automatic", "version": 1, "candidate_count": 22, "accepted_count": 1,
+            "candidates": candidates,
+            "adjustments": [{"candidate_index": i, "action": "omitted", "reason": "duplicate_same_translation"}
+                            for i in range(1, 22)],
+        }
+        return result
+    monkeypatch.setattr(backend, "summarize_context_chunk", leaf)
+    cache = ContextObjects(ctx)
+    result, local = summarize(ctx, source, cache, lambda: None)
+    refs = result["leaf_glossary_audits"]
+    assert [ref["chunk_index"] for ref in refs] == list(range(len(backend.leaves)))
+    for ref in refs:
+        record = cache._read(ref["object"])
+        audit = record["output"]["glossary_validation"]
+        assert record["attempt"] and audit["candidate_count"] == 22 and len(audit["candidates"]) == 22
+    count = len(ctx.requests._read()["attempts"])
+    assert summarize(ctx, source, cache, lambda: None) == (result, local)
+    assert len(ctx.requests._read()["attempts"]) == count
+
+
 def test_receipt_published_before_ledger_commit_is_recovered_without_resending(recorded, monkeypatch):
     ctx, backend = recorded
     rows = source_rows()
