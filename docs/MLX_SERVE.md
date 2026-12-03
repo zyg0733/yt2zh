@@ -48,4 +48,4 @@ yt2zh 使用本地 HTTP 协议对接；源码包无需附带 MLX-Serve 或权重
 
 另用 yt2zh 包内正常 CLI 把一段 25.325 秒真实演讲的两句英文字幕译成中文。原生 MLX 服务按配置接收两次请求，分别用于结构化上下文和逐句翻译。6.644 秒后，任务生成中文字幕和双语字幕，两句时间与导入原文一致。自动检查通过。人工复核发现一处领域术语偏差和一处英语词漏译，导出前仍需逐句校对。此任务选用了纯字幕输出。
 
-转写协议与词时间要求经过回环夹具验证，真实 ASR、时长改写质量及长时间运行仍需独立测量。上游的模型注册、聊天协议和 llama.cpp 路径可以按固定版本复核。[本地引擎与 GGUF 启动参数](https://github.com/ddalcu/mlx-serve/blob/45df50e9adf7975bf31ee198c7440ec511c6162e/docs/cli.md#L30-L56) · [接口协议](https://github.com/ddalcu/mlx-serve/blob/45df50e9adf7975bf31ee198c7440ec511c6162e/docs/api.md)
+实际使用本机已有的 `mlx-community/Qwen3-ASR-1.7B-8bit`，包内客户端将一段 8.280 秒的演讲音频发给回环服务。一次转写请求耗时 2.229 秒，英文与该句的来源字幕逐字相同。引擎返回一个整段区间，未给词级时间。工作台按估算时间标注该句。此样本不覆盖长片识别准确率、词级对齐或 Homura 时长改写。上游的模型注册、聊天协议和 llama.cpp 路径可以按固定版本复核。[本地引擎与 GGUF 启动参数](https://github.com/ddalcu/mlx-serve/blob/45df50e9adf7975bf31ee198c7440ec511c6162e/docs/cli.md#L30-L56) · [接口协议](https://github.com/ddalcu/mlx-serve/blob/45df50e9adf7975bf31ee198c7440ec511c6162e/docs/api.md)
