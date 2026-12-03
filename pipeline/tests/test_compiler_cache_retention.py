@@ -515,3 +515,68 @@ def test_postbuild_exit_requires_same_build_all_processes_and_quiet_group(owned,
     assert data_path.exists()
     done = cache._archive_reviewed_native(root, group, plan['token'], path)
     assert done['status'] == 'RELEASED' and product.exists() and not data_path.exists()
+
+
+def test_review_swift_services_crash_requires_matching_termination_and_private_cache(owned, monkeypatch):
+    session = owned.acquire()
+    cache_root = Path(session.module_cache)
+    pcm = put(cache_root / 'AABB/Foo-123ABC.pcm', bytes.fromhex('cffaedfe0c000001') + b'fixture')
+    put(cache_root / 'Foundation-234ABC.swiftmodule', b'---\npath: fixture')
+    put(cache_root / 'modules.timestamp', b'')
+    session.uncertain = True
+    closed = session.finish(success=False)
+    group = session.identifier
+    registry = cache._read(owned.root)['groups'][group]
+    parent = registry['pid']
+    child = parent + 99
+    owner = Path(registry['owner'])
+    exe = put(owner / 'scratch/services-checks')
+    log = put(owner / 'services_behavior.log', b'Fatal error: unit test fixture')
+    receipt = put(owner / 'result.json', json.dumps({
+        'scope': 'Foundation_Combine_request_behavior_NOT_Xcode_or_UI', 'status': 'FAIL', 'behavior_status': 'FAIL',
+        'compiler_cache': closed, 'started_at': '2026-01-01T01:00:00+00:00',
+        'finished_at': '2026-01-01T01:03:00+00:00', 'steps': [
+            {'name': 'services_compile', 'exit_code': 0, 'command': ['swiftc','-module-cache-path',str(cache_root),'-o',str(exe)]},
+            {'name': 'services_behavior', 'exit_code': -5, 'command': [str(exe)], 'log': log.name}]}).encode())
+    before = receipt.read_bytes()
+    fake_home = owned.root.parent / 'fixture-home'
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: fake_home))
+    uuid = '11111111-2222-3333-4444-555555555555'
+    header = {'app_name': exe.name, 'slice_uuid': uuid}
+    crash = {'pid': child, 'parentPid': parent, 'procName': exe.name,
+             'procLaunch': '2026-01-01 01:01:00.0000 +0000', 'captureTime': '2026-01-01 01:02:00.0000 +0000',
+             'termination': {'namespace': 'SIGNAL', 'code': 5}, 'exception': {'signal': 'SIGTRAP'},
+             'usedImages':[{'name':exe.name,'uuid':uuid}]}
+    proof = fake_home / 'Library/Logs/DiagnosticReports/services-checks-fixture.ips'
+    def ips(**overrides):
+        return put(proof, (json.dumps(header)+'\n'+json.dumps(dict(crash, **overrides))).encode())
+    def process(argv, **kwargs):
+        if argv[0] == '/usr/bin/dwarfdump':
+            return subprocess.CompletedProcess(argv,0,f'UUID: {uuid} (arm64) {exe}\n','')
+        assert argv[0] == '/usr/sbin/lsof'
+        return subprocess.CompletedProcess(argv,1,b'',b'')
+    monkeypatch.setattr(cache.subprocess, 'run', process)
+    checked = []
+    monkeypatch.setattr(cache, '_require_exited', lambda pid: checked.append(pid))
+    review = lambda token=None: cache._archive_reviewed_native(owned.root,group,token,proof)
+    ips(parentPid=child)
+    with pytest.raises(cache.CacheError, match='termination'):
+        review()
+    ips(usedImages=[{'name':exe.name,'uuid':'not-the-binary'}])
+    with pytest.raises(cache.CacheError, match='UUID'):
+        review()
+    ips()
+    unknown = put(cache_root / 'unclassified.dia')
+    with pytest.raises(cache.CacheError, match='unrecognized'):
+        review()
+    unknown.unlink()
+    plan = review()
+    assert set(checked) == {child,parent}
+    with log.open('ab') as stream: stream.write(b' additional failure evidence')
+    with pytest.raises(cache.CacheError, match='token'):
+        review(plan['token'])
+    plan = review()
+    result = review(plan['token'])
+    assert result['status']=='RELEASED' and result['verified_leaves']==3
+    assert (Path(result['archive']) / 'module-cache'/pcm.relative_to(cache_root)).is_file()
+    assert receipt.read_bytes()==before and exe.is_file() and log.is_file() and proof.is_file()

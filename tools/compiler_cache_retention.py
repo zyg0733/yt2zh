@@ -517,6 +517,86 @@ def _closed_native_owner(root, group, followup=None):
     return owner, hashlib.sha256(receipt).hexdigest()
 
 
+def _closed_request_owner(root, group, crash_path):
+    """A signal from a waited-for Swift executable needs the OS crash record."""
+    owner = _owned(root, Path(group['owner']))
+    if (group['state'] != 'REVIEW_REQUIRED' or group.get('outcome') != 'FAILURE'
+            or group.get('reason') != 'child process state uncertain; no automatic reclamation'
+            or group.get('authorized_workspaces') != [str(root)] or group.get('child_uncertain')
+            or not owner.is_relative_to(root / 'tests_evidence') or crash_path is None):
+        raise CacheError('a closed Swift request failure and an original crash report are required')
+    crash_root = Path.home() / 'Library/Logs/DiagnosticReports'
+    if (crash_path.parent != crash_root or crash_path.suffix != '.ips'
+            or crash_path != crash_path.resolve(strict=True)):
+        raise CacheError('expected an original local DiagnosticReports IPS file')
+    receipt_path = _owned(root, owner / 'result.json')
+    executable = _owned(root, owner / 'scratch/services-checks')
+    log = _owned(root, owner / 'services_behavior.log')
+    for path in (receipt_path, crash_path, executable, log):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            raise CacheError('independent locally owned request evidence required')
+    if crash_path.stat().st_size > 4 * 1024 * 1024 or receipt_path.stat().st_size > 8 * 1024 * 1024:
+        raise CacheError('oversized request or crash report')
+    raw = receipt_path.read_bytes()
+    ips = crash_path.read_bytes()
+    header_bytes, separator, body_bytes = ips.partition(b'\n')
+    if not separator:
+        raise CacheError('missing IPS body')
+    header, crash = json.loads(header_bytes), json.loads(body_bytes)
+    result = json.loads(raw)
+    cached = result.get('compiler_cache', {})
+    steps = result.get('steps', [])
+    failed = steps[-1] if steps else {}
+    compiler = steps[-2] if len(steps) > 1 else {}
+    args = compiler.get('command', [])
+    cache_path, = _paths(root, group)
+    def contains_option(option, value):
+        return args.count(option) == 1 and args[args.index(option)+1:args.index(option)+2] == [str(value)]
+    if (result.get('scope') != 'Foundation_Combine_request_behavior_NOT_Xcode_or_UI'
+            or result.get('status') != 'FAIL' or result.get('behavior_status') != 'FAIL'
+            or cached.get('id') != group['id'] or cached.get('status') != 'REVIEW_REQUIRED'
+            or not steps or any(step.get('exit_code') != 0 for step in steps[:-1])
+            or compiler.get('name') != 'services_compile' or not contains_option('-module-cache-path', cache_path)
+            or not contains_option('-o', executable)
+            or failed.get('name') != 'services_behavior' or failed.get('exit_code') != -5
+            or failed.get('command') != [str(executable)] or failed.get('log') != log.name
+            or b'Fatal error:' not in log.read_bytes()):
+        raise CacheError('Swift request failure does not match the compiled executable and cache')
+    termination = crash.get('termination', {})
+    exception = crash.get('exception', {})
+    child = crash.get('pid')
+    times = [datetime.fromisoformat(result['started_at']),
+             datetime.strptime(crash['procLaunch'], '%Y-%m-%d %H:%M:%S.%f %z'),
+             datetime.strptime(crash['captureTime'], '%Y-%m-%d %H:%M:%S.%f %z'),
+             datetime.fromisoformat(result['finished_at'])]
+    if (not all(t.tzinfo for t in times) or times != sorted(times) or crash.get('parentPid') != group['pid']
+            or crash.get('procName') != executable.name or header.get('app_name') != executable.name
+            or type(child) is not int or child <= 1 or child == group['pid']
+            or termination.get('namespace') != 'SIGNAL' or termination.get('code') != 5
+            or exception.get('signal') != 'SIGTRAP'):
+        raise CacheError('process, signal, or termination time differs from the failed request')
+    slice_id = str(header.get('slice_uuid', '')).lower()
+    images = [image for image in crash.get('usedImages', []) if image.get('name') == executable.name]
+    uuid = subprocess.run(['/usr/bin/dwarfdump', '--uuid', str(executable)], capture_output=True, text=True,
+                          check=True, timeout=15).stdout.strip()
+    if (len(images) != 1 or not re.fullmatch(r'[a-f0-9-]{36}', slice_id)
+            or str(images[0].get('uuid', '')).lower() != slice_id
+            or uuid.lower() != f'uuid: {slice_id} (arm64) {executable}'.lower()):
+        raise CacheError('crashed Mach-O UUID differs from the retained binary')
+    _require_exited(group['pid'])
+    _require_exited(child)
+    busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-Fp', '+D', str(executable.parent)],
+                          capture_output=True, timeout=30)
+    if busy.returncode != 1 or busy.stdout or busy.stderr:
+        raise CacheError('request executable occupancy busy or inconclusive')
+    digest = hashlib.sha256(raw + ips)
+    for path in (executable, log):
+        with path.open('rb') as source:
+            digest.update(hashlib.file_digest(source, 'sha256').digest())
+    return owner, digest.hexdigest()
+
+
 def _review_leaf(cache, relative, path, info):
     # Post-failure archival is separate from automatic reclamation. Recognise
     # exactly the generic v1.1 CAS store and v5 Clang index record encodings.
@@ -524,7 +604,13 @@ def _review_leaf(cache, relative, path, info):
         raise CacheError('non-regular or shared review leaf: ' + str(path))
     with path.open('rb') as source:
         prefix = source.read(8)
-        if cache.name == 'CompilationCache.noindex':
+        if cache.name == 'module-cache':
+            recognized = (relative == 'modules.timestamp' and not info.st_size
+                          or re.fullmatch(r'[A-Za-z0-9_+.-]+-[A-Z0-9]+[.]swiftmodule', relative)
+                          and prefix == b'---\npath'
+                          or re.fullmatch(r'[A-Z0-9]+/[A-Za-z0-9_+.-]+-[A-Z0-9]+[.]pcm', relative)
+                          and prefix == bytes.fromhex('cffaedfe0c000001'))
+        elif cache.name == 'CompilationCache.noindex':
             if relative == 'generic/lock' or re.fullmatch(r'generic/v1[.]1/(actions|data|index)[.]v1[.]shared', relative):
                 recognized = info.st_size == 0
             else:
@@ -559,7 +645,8 @@ def _review_snapshot(root, group, archive):
             key = str((cache / rel).relative_to(root))
             if stat.S_ISDIR(info.st_mode):
                 prefix = str(rel)
-                known = (cache.name == 'CompilationCache.noindex' and prefix in ('.', 'generic', 'generic/v1.1')
+                known = (cache.name == 'module-cache' and (prefix == '.' or re.fullmatch(r'[A-Z0-9]+', prefix))
+                         or cache.name == 'CompilationCache.noindex' and prefix in ('.', 'generic', 'generic/v1.1')
                          or cache.name == 'Index.noindex' and (prefix in ('.', 'DataStore', 'DataStore/v5',
                             'DataStore/v5/records') or re.fullmatch(r'DataStore/v5/records/[A-Z0-9]{2}', prefix)))
                 if not known: raise CacheError('unrecognized directory, preserving original: ' + str(path))
@@ -572,7 +659,7 @@ def _review_snapshot(root, group, archive):
                               capture_output=True, timeout=30)
         if busy.returncode != 1 or busy.stdout or busy.stderr:
             raise CacheError('cache occupancy check busy or inconclusive: ' + str(location))
-    if not files or set(files) != set(group.get('retained', [])):
+    if not files or (group['kind'] == 'native' and set(files) != set(group.get('retained', []))):
         raise CacheError('live file list differs from retained registry entries')
     return {'files': files, 'directories': trees}
 
@@ -584,7 +671,10 @@ def _archive_reviewed_native(root, identifier, token, followup=None):
         fd = _lease_fd(root, identifier)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            owner, receipt = _closed_native_owner(root, group, followup)
+            if group['kind'] == 'swift':
+                owner, receipt = _closed_request_owner(root, group, followup)
+            else:
+                owner, receipt = _closed_native_owner(root, group, followup)
             archive_parent = root / 'tests_evidence' if group['outcome'] == 'SUCCESS' else owner.parent
             archive = _owned(root, archive_parent / ('reviewed-compiler-cache-' + identifier))
             manifest = _owned(root, archive / 'plan.json')

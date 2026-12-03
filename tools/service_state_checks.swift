@@ -47,7 +47,13 @@ import Foundation
             residency: .init(truth: "unknown", status: "not_reported", models: []), message: "synthetic")
     }
     static func options(_ endpoint: String = "http://localhost:8000/v1") -> JobOptions {
-        var options = JobOptions.default; options.omlxBaseURL = endpoint; return options
+        var options = JobOptions.externalLocal
+        let providerID = options.services.roles.asr.providerID
+        guard let index = options.services.providers.firstIndex(where: { $0.id == providerID }) else {
+            preconditionFailure("Missing synthetic audio service")
+        }
+        options.services.providers[index].baseURL = endpoint
+        return options
     }
 
     @MainActor static func monitorNewerReplyWins() async throws {
@@ -201,7 +207,7 @@ import Foundation
     @MainActor static func capabilitiesOptionsGenerationRejectsOldResult() async throws {
         let store = JobStore(), model = RuntimeCapabilitiesModel(), gate = ResponseGate<RuntimeCapabilities>()
         store.capabilityHandler = { _ in try await gate.wait() }
-        let oldOptions = options(), newOptions = options("https://new.synthetic/v1")
+        let oldOptions = options(), newOptions = options("http://localhost:8001/v1")
         let old = Task { await model.check(options: oldOptions, store: store) }
         try await waitUntil { store.capabilityCalls == 1 }
         store.capabilityHandler = { _ in capabilities(count: 2) }
@@ -238,7 +244,7 @@ import Foundation
         store.capabilityHandler = { _ in throw URLError(.cannotConnectToHost) }
         await model.check(options: options, store: store)
         try check(model.failure(options: options, connectionIdentity: store.connectionIdentity) != nil
-                  && model.failure(options: self.options("https://new.synthetic/v1"), connectionIdentity: store.connectionIdentity) == nil,
+                  && model.failure(options: self.options("http://localhost:8001/v1"), connectionIdentity: store.connectionIdentity) == nil,
                   "capability error missing or attached to another endpoint")
     }
     @MainActor static func capabilitiesRejectsWritableBoundary() async throws {
@@ -256,7 +262,7 @@ import Foundation
         let report = model.report(options: options, connectionIdentity: store.connectionIdentity)
         try check(report?.inventoryCount == 12 && report?.residency.truth == "unknown"
                   && report?.residency.models.isEmpty == true, "inventory inferred residency")
-        try check(model.report(options: self.options("https://new.synthetic/v1"), connectionIdentity: store.connectionIdentity) == nil,
+        try check(model.report(options: self.options("http://localhost:8001/v1"), connectionIdentity: store.connectionIdentity) == nil,
                   "new options read previous ready before starting next check")
     }
     @MainActor static func capabilitiesOfflineCheckFinishesWithError() async throws {
