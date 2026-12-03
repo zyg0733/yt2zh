@@ -19,7 +19,7 @@ struct BuiltInRoleEditor: View {
                 }))
             }
             if binding != nil {
-                Picker("运行方式", selection: Binding(get: { managed }, set: selectExecution)) {
+                Picker("运行方式", selection: Binding(get: { managed }, set: { local in selectExecution(local) })) {
                     Text("App 内置 MLX").tag(true)
                     Text("外部服务").tag(false)
                 }
