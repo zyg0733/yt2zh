@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  yt2zh.entitlements
+
+  分发策略说明（对应 docs/research/R3-macos-architecture.md §4）：
+  - 推荐独立分发（Developer ID + notarytool 公证 + DMG + Sparkle），不上 Mac App Store。
+  - 独立分发时可以不启用 App Sandbox（yt-dlp 需要读浏览器 cookie、下载任意 URL、
+    多层 spawn 子进程，MAS 沙盒下处处受限）。不启用沙盒时，下方
+    com.apple.security.* 沙盒 entitlement 会被忽略，但保留它们可在将来需要
+    「双轨分发」（如 MacWhisper）时直接复用。
+  - Hardened Runtime 下 network.client / files.user-selected 不是必需的，
+    保留以便随时切换沙盒；若 sidecar 需要绑定 loopback 监听端口且启用沙盒，
+    需额外追加 com.apple.security.network.server（当前默认不启用沙盒，故未列入）。
+  - 下列能力均不需要 entitlement（非沙盒 App）：
+    * UserNotifications 系统通知（仅首次启动 requestAuthorization，拒绝时静默降级）；
+    * NSApp.dockTile 徽标、NSWorkspace 打开 URL/Finder、AVKit 本地文件播放。
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 出站网络：下载 YouTube 视频、调用用户配置的模型服务、loopback HTTP 访问 sidecar -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- 用户通过打开/保存面板选择的文件可读写（导入本地视频、导出产物） -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>

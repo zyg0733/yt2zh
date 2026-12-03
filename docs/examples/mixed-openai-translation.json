@@ -1,0 +1,91 @@
+{
+  "config_version": 2,
+  "services": {
+    "schema_version": 1,
+    "providers": [
+      {
+        "id": "audio",
+        "name": "oMLX",
+        "dialect": "omlx",
+        "base_url": "http://localhost:8000/v1",
+        "deployment": "local",
+        "credential_env": "OMLX_API_KEY",
+        "allow_insecure_http": false,
+        "discovery": "optional",
+        "timeout": 300,
+        "connect_timeout": 10,
+        "audio_timeout": 600,
+        "max_upload_bytes": 104857600,
+        "concurrency": 1,
+        "capabilities": {
+          "chat": "unknown",
+          "asr": "declared",
+          "tts": "declared",
+          "voice_clone": "declared"
+        }
+      },
+      {
+        "id": "cloud-text",
+        "name": "OpenAI",
+        "dialect": "openai",
+        "base_url": "https://api.openai.com/v1",
+        "deployment": "cloud",
+        "credential_env": "YT2ZH_OPENAI_API_KEY",
+        "allow_insecure_http": false,
+        "discovery": "disabled",
+        "timeout": 300,
+        "connect_timeout": 10,
+        "audio_timeout": 600,
+        "max_upload_bytes": 25000000,
+        "concurrency": 1,
+        "capabilities": {
+          "chat": "declared",
+          "asr": "unknown",
+          "tts": "unknown",
+          "voice_clone": "unknown"
+        }
+      }
+    ],
+    "roles": {
+      "asr": {
+        "provider_id": "audio",
+        "model_id": "Qwen3-ASR-1.7B-8bit",
+        "language": null,
+        "prompt": null,
+        "voice": null,
+        "temperature": null,
+        "max_tokens": 4096,
+        "quantization": null,
+        "context_output": null
+      },
+      "tts": {
+        "provider_id": "audio",
+        "model_id": "Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        "language": "zh",
+        "prompt": null,
+        "voice": null,
+        "temperature": null,
+        "max_tokens": 4096,
+        "quantization": null,
+        "context_output": null
+      },
+      "translate": {
+        "provider_id": "cloud-text",
+        "model_id": "REPLACE_TRANSLATION_MODEL_ID",
+        "language": null,
+        "prompt": null,
+        "voice": null,
+        "temperature": 0.0,
+        "max_tokens": 4096,
+        "quantization": null,
+        "context_output": "json_schema"
+      },
+      "rewrite": null
+    }
+  },
+  "clone_voice": true,
+  "max_chars_per_line": 20,
+  "asr_max_chars": 120,
+  "translation_max_chars": 120,
+  "output": "mp4"
+}

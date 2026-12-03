@@ -1,0 +1,64 @@
+name: Native developer gates (not release publication)
+on:
+  workflow_dispatch:
+    inputs:
+      resolve_supply:
+        description: Resolve a candidate hash lock for review (does not build or publish)
+        type: boolean
+        default: false
+      native_mode:
+        description: Native scope (build does not launch UI; ui/all require an explicit choice)
+        type: choice
+        options:
+          - build
+          - ui
+          - all
+        default: build
+permissions:
+  contents: read
+concurrency:
+  group: native-developer-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  mac-development:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, read-only token
+        with:
+          persist-credentials: false
+      - name: Record developer tools
+        run: |
+          mkdir -p build/evidence
+          uname -a | tee build/evidence/host.txt
+          test "$(uname -m)" = arm64
+          xcodebuild -version | tee build/evidence/xcode.txt
+          python3 --version | tee build/evidence/python.txt
+          # Explicit CI setup, not an App first-run install or model download.
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen --version | tee build/evidence/xcodegen.txt
+      - name: Resolve candidate supply lock (manual review required)
+        if: ${{ inputs.resolve_supply }}
+        run: python3 tools/runtime_supply.py lock --allow-network --output build/evidence/runtime.candidate.lock.json
+      - name: Selected native and runtime development gates
+        if: ${{ !inputs.resolve_supply }}
+        env:
+          NATIVE_MODE: ${{ inputs.native_mode }}
+        run: |
+          # This file must be produced/reviewed by a maintainer; no latest
+          # resolution or silent dependency mutation in the build path.
+          test -f runtime/runtime.lock.json
+          bash tools/build_native_candidate.sh runtime/runtime.lock.json runtime/alignment.runtime.lock.json "$NATIVE_MODE"
+      - name: Preserve actual evidence even on failure
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-developer-evidence
+          path: |
+            build/evidence/
+            build/native/development-evidence/*.json
+            build/native/development-evidence/*.log
+            build/native/development-evidence/*.xcresult
+            build/native/release-build.log
+          if-no-files-found: error
+          retention-days: 14

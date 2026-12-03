@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "profile": "omlx-desktop",
+  "target": {"python": "3.13.15", "implementation": "cp", "platform": "macosx_15_0_arm64", "minimum_macos": "15.0"},
+  "sources": [
+    {"id": "cpython", "kind": "github_release", "repository": "astral-sh/python-build-standalone", "tag": "20260807", "asset": "cpython-3.13.15+20260807-aarch64-apple-darwin-install_only_stripped.tar.gz", "format": "tar.gz"},
+    {"id": "deno", "kind": "github_release", "repository": "denoland/deno", "tag": "v2.9.5", "asset": "deno-aarch64-apple-darwin.zip", "format": "zip"},
+    {"id": "ffmpeg", "kind": "https_source", "url": "https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz", "asset": "ffmpeg-8.0.1.tar.xz", "format": "tar.xz"}
+  ],
+  "roots": ["fastapi", "uvicorn", "numpy", "pydantic", "certifi", "yt-dlp[default]"],
+  "packages": {
+    "annotated-doc": "0.0.4", "annotated-types": "0.7.0", "anyio": "4.13.0",
+    "brotli": "1.2.0", "certifi": "2026.5.20", "charset-normalizer": "3.5.0",
+    "click": "8.1.8", "fastapi": "0.128.2", "h11": "0.16.0", "idna": "3.17",
+    "mutagen": "1.48.1", "numpy": "2.3.5", "pycryptodomex": "3.23.0",
+    "pydantic": "2.13.4", "pydantic-core": "2.46.4", "requests": "2.34.2",
+    "starlette": "0.50.0", "typing-extensions": "4.16.0", "typing-inspection": "0.4.2",
+    "urllib3": "2.7.0", "uvicorn": "0.48.0", "websockets": "17.0.1",
+    "yt-dlp": "2026.8.19", "yt-dlp-ejs": "0.8.0"
+  }
+}

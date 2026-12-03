@@ -1,0 +1,38 @@
+# Local state, user content and execution evidence
+.DS_Store
+.env
+.env.*
+!.env.example
+tests_evidence/
+native_evidence/
+/validation-media/
+/output/
+/TestBuild/
+*.pem
+*.p12
+*.mobileprovision
+
+# Developer dependencies and generated products
+.venv/
+.dev-venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.build/
+.build-tools/
+build/
+DerivedData/
+*.xcresult/
+*.xcodeproj/
+xcuserdata/
+/app/UITests/runtime-test-config.json
+/runtime/cache/
+*.safetensors
+*.gguf
+*.dmg
+
+# Only the top-level source placeholders belong in the repository
+/app/yt2zh/Resources/python-runtime/*
+!/app/yt2zh/Resources/python-runtime/README.txt
+/app/yt2zh/Resources/alignment-runtime/*
+!/app/yt2zh/Resources/alignment-runtime/README.txt

@@ -1,0 +1,84 @@
+# XcodeGen 工程定义 — yt2zh（macOS 15+ / arm64 / SwiftUI lifecycle）
+# 用法：brew install xcodegen && cd app && xcodegen generate
+name: yt2zh
+
+options:
+  bundleIdPrefix: com.yt2zh
+  xcodeVersion: "16.0"
+  deploymentTarget:
+    macOS: "15.0"
+
+targets:
+  yt2zh:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      # 主源码目录（Swift 文件自动进入 Compile Sources；
+      # python-runtime 先从普通 sources 排除，再以「文件夹引用」形式整目录拷入 Resources）
+      - path: yt2zh
+        excludes:
+          - "Resources/python-runtime/**"
+          - "Resources/alignment-runtime/**"
+      # 蓝色文件夹引用：构建后位于 yt2zh.app/Contents/Resources/python-runtime/
+      # 仅注入完整独立CPython树；不得复制开发venv。参见 docs/r7/19_R7_05A_RUNTIME.md。
+      # 目录内目前只有 README.txt 占位，保证 git 可追踪、xcodegen 不报错。
+      - path: yt2zh/Resources/python-runtime
+        type: folder
+        buildPhase: resources
+      # 独立 MLX Audio 运行时；与 sidecar 同为受校验的只读资源，不含模型权重。
+      - path: yt2zh/Resources/alignment-runtime
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yt2zh.app
+        PRODUCT_NAME: yt2zh
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: NO
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: yt2zh
+        INFOPLIST_KEY_NSHumanReadableCopyright: "yt2zh contributors"
+        # 独立分发（Developer ID + 公证），不上 MAS；Hardened Runtime 必选。
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: yt2zh/yt2zh.entitlements
+        # 发布时由 sign_notarize.sh 显式指定证书；本地开发用 "-"（ad-hoc / Apple Development 自动签名亦可）
+        CODE_SIGN_IDENTITY: "-"
+        CURRENT_PROJECT_VERSION: "81"
+        MARKETING_VERSION: "0.7.0"
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.yt2zh.dev
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        Release:
+          SWIFT_COMPILATION_MODE: wholemodule
+
+  yt2zhUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: yt2zh
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yt2zh.app.uitests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: yt2zh
+        CODE_SIGN_IDENTITY: "-"
+
+schemes:
+  yt2zh:
+    build:
+      targets:
+        yt2zh: all
+    test:
+      config: Debug
+      targets:
+        - yt2zhUITests

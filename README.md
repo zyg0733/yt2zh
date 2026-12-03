@@ -1,0 +1,43 @@
+# yt2zh · 中文配音工作台
+
+把 YouTube 视频、本地音视频或 SRT 做成可校对的中文配音和字幕。适用于需要保留原声、核对术语、逐句调整翻译，再导出成片的创作者与字幕编辑。原生工作台面向 Apple Silicon 和 macOS 15 及以上版本。项目自有源码采用 [MIT 许可证](LICENSE)。
+
+## 从素材到成品
+
+1. 在「新建任务」粘贴视频链接，或选取本地文件。可给视频配上自己的 SRT，也可以只翻译字幕。
+2. 需要人工把关时，开启翻译前的原文确认或配音前的译文校对。在校对页听原声、修改分句和时间、指定术语。已有句段可单独复听。
+3. 成片后展开「输出检查」，点「逐句核对」，或只核对某一类提示。工作台按时间顺序定位到相关句段，可以切换原声与中文配音试听、修改译文，也可重新生成某一句的配音。
+4. 复查生成结果后导出 MP4、音频、中文字幕或双语 SRT。重新打开任务可继续处理，已有可复用的素材和音频会保留。
+
+下载后，任务列表显示标题、封面和时长。自定义名称优先，仍可搜索视频原标题或链接。缺少旧资料时，可在空闲任务的详情里点「补全标题与封面」。
+
+## 第一次体验
+
+当前交付形式为开发源码。运行完整 Mac 工作台需要 Apple Silicon、macOS 15+、支持 Swift 6 的 Xcode、XcodeGen、uv、FFmpeg/ffprobe；在线导入还需要 yt-dlp 和 Deno。开发环境依赖与模型权重分开安装。
+
+```bash
+bash app/scripts/setup_dev.sh
+bash app/scripts/build_app.sh
+bash app/scripts/launch_dev.sh
+```
+
+这三步能启动开发界面。要运行真实任务，可以在「模型与服务」选择已启动的外部服务，或准备独立的本机音频运行时。开发环境默认在 `build/alignment-runtime/bin/python3` 查找该解释器，也可显式设置 `YT2ZH_ALIGNMENT_PYTHON`。所需版本见[音频运行时规格](runtime/alignment.runtime.spec.json)。
+
+也可以先用两句示例字幕体验「导入 → 生成字幕 → 查看任务」，无需 YouTube 链接或模型。以下命令在项目根目录执行，使用显式 Mock，示例输出仅用于熟悉流程。
+
+```bash
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python './pipeline[server,dev]'
+.venv/bin/python -m yt2zh.cli run docs/examples/first-subtitles.srt --mock --output srt --out build/demo/jobs
+.venv/bin/python -m yt2zh.cli jobs list --out build/demo/jobs
+```
+
+## 模型与服务
+
+语音识别、主翻译、时长改写、中文配音可以独立配置。内置音频和对齐先检查本地完整模型，界面会指出发现来源。若缺权重，可打开对应的 Hugging Face 页面手动下载。主译、改写和 ASR 也可选择独立运行的 MLX-Serve，填写它的本机清单中准确的模型 ID。中文参考音色克隆继续使用内置 MLX 或支持参考音文的服务。[模型与接口说明](docs/PUBLIC_API.md) · [外部双服务配置示例](docs/examples/local-dual-service.json)
+
+任务、草稿、参考音频和生成的配音保存在本机。配置远端服务会把对应角色所需的输入发送到该地址。源码包不含权重、用户媒体或预编译运行时。[第三方材料与分发状态](THIRD_PARTY.md)
+
+## 开发与反馈
+
+Mac 界面使用 SwiftUI、AppKit 和 AVFoundation。Python sidecar 与 CLI 共用任务核心。提交问题时，可附版本、机器配置和最短复现过程。请用可分享的样本，并隐去密钥、私人视频和字幕。[贡献与定向测试](CONTRIBUTING.md) · [HTTP 与数据契约](docs/PUBLIC_API.md)
