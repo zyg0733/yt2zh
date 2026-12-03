@@ -1,5 +1,5 @@
 import Foundation
-import AVFoundation
+@preconcurrency import AVFoundation
 import Combine
 
 /// One process-wide audio owner for reference, review and result playback.

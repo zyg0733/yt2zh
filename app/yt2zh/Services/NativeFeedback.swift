@@ -15,7 +15,7 @@
 
 import Foundation
 import AppKit
-import UserNotifications
+@preconcurrency import UserNotifications
 
 @MainActor
 enum NativeFeedback {

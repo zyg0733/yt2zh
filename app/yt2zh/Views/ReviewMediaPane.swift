@@ -244,7 +244,7 @@ private struct ReviewPlayerDeck: View {
                 dragTime = nil
                 dragGeneration = nil
                 if valid { session.seekFromTimeline(target, owner: owner) }
-            })
+            }, cancel: { dragTime = nil; dragGeneration = nil })
             .id(session.policy.generation)
             .frame(height: 18)
     }
@@ -368,8 +368,8 @@ private struct ReviewViewport: Layout {
     }
 }
 
-/// The native thumb handles pointer, keyboard and accessibility adjustments.
-/// A pointer drag previews target time locally. Tracking ends with one seek.
+/// The native control draws the timeline and serves keyboard and accessibility
+/// actions. Pointer tracking previews the time until a single seek on release.
 @MainActor
 private struct ReviewTimeSlider: NSViewRepresentable {
     let value: Double
@@ -377,55 +377,81 @@ private struct ReviewTimeSlider: NSViewRepresentable {
     let begin: () -> Void
     let preview: (Double) -> Void
     let commit: (Double) -> Void
+    let cancel: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSSlider {
-        let slider = NSSlider()
-        slider.isContinuous = true
-        slider.target = context.coordinator
-        slider.action = #selector(Coordinator.adjusted(_:))
+    func makeNSView(context: Context) -> ReviewTimelineSlider {
+        let slider = ReviewTimelineSlider()
+        slider.target = slider
+        slider.action = #selector(ReviewTimelineSlider.adjusted)
         slider.setAccessibilityLabel("播放位置")
         slider.setAccessibilityIdentifier("media.timeline")
         return slider
     }
-    func updateNSView(_ slider: NSSlider, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.begin = begin
-        coordinator.preview = preview
-        coordinator.commit = commit
-        slider.maxValue = max(0.01, duration)
-        slider.isEnabled = duration > 0
-        if !coordinator.trackingPointer { slider.doubleValue = value }
+    func updateNSView(_ slider: ReviewTimelineSlider, context: Context) {
+        slider.begin = begin
+        slider.preview = preview
+        slider.commit = commit
+        slider.cancel = cancel
+        let upper = max(0.01, duration)
+        if slider.maxValue != upper { slider.maxValue = upper }
+        if slider.isEnabled != (duration > 0) { slider.isEnabled = duration > 0 }
+        if !slider.trackingPointer { slider.doubleValue = value }
     }
-    static func dismantleNSView(_ slider: NSSlider, coordinator: Coordinator) {
-        slider.target = nil
+    static func dismantleNSView(_ slider: ReviewTimelineSlider, coordinator: ()) {
         slider.action = nil
-        coordinator.begin = nil; coordinator.preview = nil; coordinator.commit = nil
+        slider.target = nil
+        slider.begin = nil; slider.preview = nil; slider.commit = nil; slider.cancel = nil
+    }
+}
+
+@MainActor
+private final class ReviewTimelineSlider: NSSlider {
+    var begin: (() -> Void)?
+    var preview: ((Double) -> Void)?
+    var commit: ((Double) -> Void)?
+    var cancel: (() -> Void)?
+    private var knobOffset: CGFloat?
+    var trackingPointer: Bool { knobOffset != nil }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let cell = cell as? NSSliderCell else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let knob = cell.knobRect(flipped: isFlipped)
+        // Grabbing an edge of the thumb preserves the grab point. A click on
+        // the rest of the track places the thumb directly under the pointer.
+        knobOffset = knob.contains(point) ? point.x - knob.midX : 0
+        begin?()
+        updatePointer(event)
     }
 
-    @MainActor
-    final class Coordinator: NSObject {
-        var begin: (() -> Void)?
-        var preview: ((Double) -> Void)?
-        var commit: ((Double) -> Void)?
-        private(set) var trackingPointer = false
-
-        @objc func adjusted(_ slider: NSSlider) {
-            // Use the stock AppKit control's continuous actions. Tracking owns
-            // the thumb until release, even as AVPlayer publishes clock ticks.
-            switch NSApp.currentEvent?.type {
-            case .leftMouseDown, .leftMouseDragged:
-                if !trackingPointer {
-                    trackingPointer = true
-                    begin?()
-                }
-                preview?(slider.doubleValue)
-            default:
-                // Mouse-up, keyboard and accessibility changes seek once.
-                trackingPointer = false
-                commit?(slider.doubleValue)
-            }
-        }
+    override func mouseDragged(with event: NSEvent) {
+        updatePointer(event)
     }
+
+    override func mouseUp(with event: NSEvent) {
+        guard trackingPointer else { return }
+        updatePointer(event)
+        knobOffset = nil
+        commit?(doubleValue)
+    }
+
+    private func updatePointer(_ event: NSEvent) {
+        guard let knobOffset, let cell = cell as? NSSliderCell else { return }
+        let thumbWidth = cell.knobRect(flipped: isFlipped).width
+        let travel = bounds.width - thumbWidth
+        guard travel > 0 else { return }
+        let x = convert(event.locationInWindow, from: nil).x - knobOffset
+        let fraction = min(1, max(0, (x - bounds.minX - thumbWidth / 2) / travel))
+        let progress = userInterfaceLayoutDirection == .rightToLeft ? 1 - fraction : fraction
+        doubleValue = minValue + Double(progress) * (maxValue - minValue)
+        preview?(doubleValue)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard trackingPointer else { super.cancelOperation(sender); return }
+        knobOffset = nil
+        cancel?()
+    }
+
+    @objc func adjusted() { commit?(doubleValue) }
 }
