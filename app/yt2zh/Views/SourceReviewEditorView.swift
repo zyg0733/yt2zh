@@ -86,7 +86,10 @@ struct SourceReviewEditorView: View {
             search: { searchFocused = true }, togglePlayback: { if canControlPlayback { player.togglePlayback() } }))
         .task { await model.activate() }
         .interactiveDismissDisabled(model.isWorking || isOpeningMedia || model.state.isDirty || model.draftError != nil)
-        .onDisappear { invalidatePlayback(); Task { _ = await player.stopAndRelease(); await model.deactivate() } }
+        .onDisappear { [model, player] in
+            invalidatePlayback()
+            Task { _ = await player.stopAndRelease(); await model.deactivate() }
+        }
         .onChange(of: store.connectionIdentity) { _, _ in invalidatePlayback() }
         .onChange(of: model.state.document?.revision) { _, _ in invalidatePlayback() }
         .onChange(of: job.status.state) { _, value in if !value.isIdle { invalidatePlayback() } }

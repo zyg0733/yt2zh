@@ -943,15 +943,21 @@ def test_tts_cancellation_does_not_trigger_clone_fallback(fake_omlx, tmp_path):
 
 
 def test_default_upload_transcode_cancellation_reaps_process_and_tempfile(tmp_path, monkeypatch):
-    import os, sys, tempfile, time
+    import os, tempfile, time
     from yt2zh.backends import omlx_client as oc
     from yt2zh.errors import JobCanceledError
-    script = tmp_path / "fake-ffmpeg"
+    script = tmp_path / "ffmpeg"
     pid_file = tmp_path / "child.pid"
-    script.write_text(f"#!{sys.executable}\nimport os,sys,time\nfrom pathlib import Path\nPath({str(pid_file)!r}).write_text(str(os.getpid()))\nPath(sys.argv[-1]).write_bytes(b'partial')\ntime.sleep(20)\n")
+    script.write_text(
+        '#!/bin/sh\n'
+        'for output in "$@"; do :; done\n'
+        'printf partial > "$output"\n'
+        'printf "%s" "$$" > "$TEST_TRANSCODE_PID"\n'
+        'exec /bin/sleep 30\n'
+    )
     script.chmod(0o755)
-    import shutil
-    monkeypatch.setattr(shutil, "which", lambda name: str(script))
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setenv("TEST_TRANSCODE_PID", str(pid_file))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     cancel = threading.Event(); failures = []
     def transcode():
@@ -960,9 +966,11 @@ def test_default_upload_transcode_cancellation_reaps_process_and_tempfile(tmp_pa
     worker = threading.Thread(target=transcode, daemon=True)
     worker.start()
     try:
-        deadline = time.monotonic() + 2
-        while not pid_file.exists() and time.monotonic() < deadline: time.sleep(.01)
-        assert pid_file.exists()
+        # Wait for readiness separately from the two-second cancellation guarantee.
+        deadline = time.monotonic() + 10
+        while worker.is_alive() and not pid_file.exists() and time.monotonic() < deadline: time.sleep(.01)
+        assert pid_file.exists(), failures
+        assert next(tmp_path.glob("yt2zh_upload_*.m4a")).read_bytes() == b"partial"
         cancel.set(); worker.join(2)
         assert not worker.is_alive() and len(failures) == 1 and isinstance(failures[0], JobCanceledError)
         assert not list(tmp_path.glob("yt2zh_upload_*.m4a"))

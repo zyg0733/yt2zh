@@ -353,7 +353,7 @@ struct ProviderRoleEditor: View {
                         .accessibilityIdentifier("newJob.role.\(role.rawValue).model")
                 }
                 if configuration.profile(for: role)?.dialect == .mlxServe {
-                    Text("填写本机 MLX-Serve 模型清单中的 ID。可在「检查模型与内存」查看清单。")
+                    Text("先在「检查模型与内存」查看本机模型，再填写清单中的完整 ID。")
                         .font(.caption).foregroundStyle(.secondary)
                     if role == .asr,
                        let id = binding?.modelID.lowercased(),
@@ -364,9 +364,21 @@ struct ProviderRoleEditor: View {
                     }
                 }
                 if let binding, let profile = configuration.profile(for: role),
-                   let page = profile.manualGGUFPage(modelID: binding.modelID) {
-                    Link("手动下载模型（Hugging Face）", destination: page)
-                        .font(.caption).disabled(DevelopmentTestSession.isRequested)
+                   let page = profile.manualIndexModelPage(modelID: binding.modelID) {
+                    if profile.dialect == .mlxServe && binding.modelID.caseInsensitiveCompare("index-translate-9b") == .orderedSame {
+                        Link("查看社区 MLX 权重（Hugging Face）", destination: page)
+                            .font(.caption).disabled(DevelopmentTestSession.isRequested)
+                        Text("已验证本机 oQ4 版本。链接中的 MXFP8 量化待验证。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if profile.dialect == .mlxServe {
+                        Link("查看 Index 作者模型说明（Hugging Face）", destination: page)
+                            .font(.caption).disabled(DevelopmentTestSession.isRequested)
+                        Text("请选择该服务可读的本机模型，Homura 在此服务的效果待验证。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Link("手动下载 GGUF 权重（Hugging Face）", destination: page)
+                            .font(.caption).disabled(DevelopmentTestSession.isRequested)
+                    }
                 }
                 DisclosureGroup("\(role.displayName)参数", isExpanded: $advanced) {
                     if role == .translate {

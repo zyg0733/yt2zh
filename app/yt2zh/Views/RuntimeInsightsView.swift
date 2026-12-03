@@ -36,7 +36,7 @@ struct RuntimePreflightPanel: View {
                             ForEach(service.missingModels, id: \.self) { model in
                                 HStack {
                                     Text("清单中缺少 \(model)").textSelection(.enabled)
-                                    if let page = profile?.manualGGUFPage(modelID: model) {
+                                    if let page = profile?.manualIndexModelPage(modelID: model) {
                                         Link("Hugging Face 模型页", destination: page)
                                             .disabled(DevelopmentTestSession.isRequested)
                                     }

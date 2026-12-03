@@ -83,7 +83,7 @@ def test_request_runner_executes_exact_modes_and_distinguishes_selected_pass(tmp
     monkeypatch.setattr(requests.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(requests.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(requests.shutil, "which", lambda name: str(compiler))
-    counts = dict(zip(requests.MODE_NAMES, (142, 32, 62, 23, 19, 2, 46, 16, 18)))
+    counts = dict(zip(requests.MODE_NAMES, (144, 32, 64, 23, 19, 2, 46, 16, 18)))
     behavior_calls = []
     compile_calls = []
     compile_timeouts = []

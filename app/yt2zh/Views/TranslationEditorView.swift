@@ -27,9 +27,13 @@ struct TranslationEditorView: View {
     init(job: JobViewModel, qualityQueue: OutputQualityReviewQueue? = nil) {
         self.job = job
         _qualityQueue = State(initialValue: qualityQueue)
-        let workspace = ReviewWorkspaceModel(job: job)
-        _model = StateObject(wrappedValue: workspace)
+        _model = StateObject(wrappedValue: ReviewWorkspaceModel(job: job))
     }
+    private func closeWorkspace() async {
+        await model.deactivate()
+        dismiss()
+    }
+
     var body: some View {
         VStack(spacing:0) {
             header
@@ -72,7 +76,7 @@ struct TranslationEditorView: View {
             if !Task.isCancelled, editingSegment == nil { locateQualityCue() }
         }
         .interactiveDismissDisabled(model.isWorking || auditionInProgress || model.state.isDirty || model.draftError != nil)
-        .onDisappear { player.stop(); Task { await model.deactivate() } }
+        .onDisappear { [model] in Task { await model.deactivate() } }
         .onChange(of: editingSegment) { _, value in
             player.setEditing(value != nil)
             if value != nil { auditionRequest.stop() }
@@ -90,8 +94,8 @@ struct TranslationEditorView: View {
             Task { _ = await player.stopAndRelease() }
         }
         .alert("关闭校对工作区？",isPresented:$showClose) {
-            Button("保留本地草稿并关闭") { Task { if await model.persistNow() { dismiss() } } }.accessibilityIdentifier("review.keepDraft")
-            Button("放弃草稿并关闭",role:.destructive) { Task { if await model.discardAndClose() { dismiss() } } }
+            Button("保留本地草稿并关闭") { Task { if await model.persistNow() { await closeWorkspace() } } }.accessibilityIdentifier("review.keepDraft")
+            Button("放弃草稿并关闭",role:.destructive) { Task { if await model.discardAndClose() { await closeWorkspace() } } }
             Button("继续编辑",role:.cancel) {}
         } message: { Text("保留草稿不会提交译文，也不会生成新音频；下次打开可恢复。") }
         .alert("草稿导出失败",isPresented:Binding(get:{exportError != nil},set:{if !$0 {exportError=nil}})) {
@@ -367,7 +371,7 @@ struct TranslationEditorView: View {
                     .foregroundStyle(segment.textZH.count > job.maxCharsPerLine ? Color.orange : Color.secondary)
                 if !job.subtitleOnly {
                     Button(model.state.dirtySegmentIDs.contains(segment.id) ? "保存此句并重配" : "重配此句") {
-                        Task { if await model.regenerateSegment(id: segment.id) { dismiss() } }
+                        Task { if await model.regenerateSegment(id: segment.id) { await closeWorkspace() } }
                     }
                     .controlSize(.small)
                     .disabled(model.singleSegmentBlockReason(id: segment.id) != nil || auditionInProgress)
@@ -587,17 +591,17 @@ struct TranslationEditorView: View {
             }
             Spacer()
             Button("关闭") {
-                if model.state.isDirty || model.draftError != nil { showClose=true } else { dismiss() }
+                if model.state.isDirty || model.draftError != nil { showClose=true } else { Task { await closeWorkspace() } }
             }.keyboardShortcut(.cancelAction).disabled(model.isWorking || auditionInProgress).accessibilityIdentifier("review.close")
             Button("保存译文") { Task { _ = await model.save() } }
                 .disabled(!model.state.canSave || model.fileActionInProgress || auditionInProgress)
                 .accessibilityIdentifier("review.save")
             if job.status.state != .awaitingReview && model.state.isDirty {
-                Button(job.subtitleOnly ? "保存并生成字幕" : "保存并重新生成") { Task { if await model.regenerate(saveFirst:true) { dismiss() } } }
+                Button(job.subtitleOnly ? "保存并生成字幕" : "保存并重新生成") { Task { if await model.regenerate(saveFirst:true) { await closeWorkspace() } } }
                     .disabled(!model.state.canSave || model.fileActionInProgress || auditionInProgress)
                     .accessibilityIdentifier("review.saveRegenerate")
             } else if job.status.state != .awaitingReview {
-                Button(job.subtitleOnly ? "从已保存译文生成字幕" : "从已保存译文重新生成") { Task { if await model.regenerate(saveFirst:false) { dismiss() } } }
+                Button(job.subtitleOnly ? "从已保存译文生成字幕" : "从已保存译文重新生成") { Task { if await model.regenerate(saveFirst:false) { await closeWorkspace() } } }
                     .disabled(!model.state.canRegenerate || model.fileActionInProgress || auditionInProgress)
                     .accessibilityIdentifier("review.regenerate")
             }

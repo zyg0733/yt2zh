@@ -66,8 +66,12 @@ final class ProviderConfigurationTests: XCTestCase {
         config.roles.asr.providerID = preset.id
         XCTAssertEqual(try decode(object(config)), config)
         XCTAssertEqual(config.profile(for: .tts)?.dialect, .omlx)
-        XCTAssertNotNil(preset.manualGGUFPage(modelID: "index-homura-9b"))
-        XCTAssertNil(preset.manualGGUFPage(modelID: "custom-Homura-9B"))
+        let studio = try XCTUnwrap(ProviderServiceConfig.localDual.profile(for: .translate))
+        XCTAssertEqual(studio.manualIndexModelPage(modelID: "index-translate-9b")?.path, "/IndexTeam/Index-Translate-9B-GGUF")
+        XCTAssertEqual(studio.manualIndexModelPage(modelID: "index-homura-9b")?.path, "/IndexTeam/Index-Homura-9B-GGUF")
+        XCTAssertEqual(preset.manualIndexModelPage(modelID: "index-translate-9b")?.path, "/mlx-community/Index-Translate-9B-MLX-mxfp8")
+        XCTAssertEqual(preset.manualIndexModelPage(modelID: "index-homura-9b")?.path, "/IndexTeam/Index-Homura-9B")
+        XCTAssertNil(preset.manualIndexModelPage(modelID: "custom-Homura-9B"))
         for invalid in ["index@remote", "/tmp/weights", "mlx-serve"] {
             var copy = config
             copy.roles.translate.modelID = invalid
@@ -78,7 +82,7 @@ final class ProviderConfigurationTests: XCTestCase {
         var remote = preset
         remote.deployment = .remote
         XCTAssertThrowsError(try remote.validate())
-        XCTAssertNil(remote.manualGGUFPage(modelID: "index-translate-9b"))
+        XCTAssertNil(remote.manualIndexModelPage(modelID: "index-translate-9b"))
     }
     func testFourRolesUseIndependentProviders() throws {
         var config = ProviderServiceConfig.localDual

@@ -76,7 +76,6 @@ struct ContentView: View {
         .sheet(item: $store.reviewTarget) { target in
             if let job = store.jobs.first(where: { $0.id == target.id }) {
                 TranslationEditorView(job: job, qualityQueue: target.qualityQueue).environmentObject(store)
-                    .onDisappear { Task { await job.refreshReview() } }
             } else {
                 VStack(spacing: 12) {
                     Text("任务已不可用；未提交草稿仍保存在本机。")

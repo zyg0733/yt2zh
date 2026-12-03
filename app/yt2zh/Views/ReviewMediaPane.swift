@@ -378,45 +378,54 @@ private struct ReviewTimeSlider: NSViewRepresentable {
     let preview: (Double) -> Void
     let commit: (Double) -> Void
 
-    func makeNSView(context: Context) -> ReviewTrackingSlider {
-        let slider = ReviewTrackingSlider()
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSlider {
+        let slider = NSSlider()
         slider.isContinuous = true
-        slider.target = slider
-        slider.action = #selector(ReviewTrackingSlider.adjusted)
+        slider.target = context.coordinator
+        slider.action = #selector(Coordinator.adjusted(_:))
         slider.setAccessibilityLabel("播放位置")
         slider.setAccessibilityIdentifier("media.timeline")
         return slider
     }
-    func updateNSView(_ slider: ReviewTrackingSlider, context: Context) {
-        slider.begin = begin
-        slider.preview = preview
-        slider.commit = commit
+    func updateNSView(_ slider: NSSlider, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.begin = begin
+        coordinator.preview = preview
+        coordinator.commit = commit
         slider.maxValue = max(0.01, duration)
         slider.isEnabled = duration > 0
-        if !slider.trackingPointer { slider.doubleValue = value }
+        if !coordinator.trackingPointer { slider.doubleValue = value }
     }
-    static func dismantleNSView(_ slider: ReviewTrackingSlider, coordinator: ()) {
-        slider.begin = nil; slider.preview = nil; slider.commit = nil
+    static func dismantleNSView(_ slider: NSSlider, coordinator: Coordinator) {
+        slider.target = nil
+        slider.action = nil
+        coordinator.begin = nil; coordinator.preview = nil; coordinator.commit = nil
     }
-}
 
-@MainActor
-private final class ReviewTrackingSlider: NSSlider {
-    var begin: (() -> Void)?
-    var preview: ((Double) -> Void)?
-    var commit: ((Double) -> Void)?
-    private(set) var trackingPointer = false
+    @MainActor
+    final class Coordinator: NSObject {
+        var begin: (() -> Void)?
+        var preview: ((Double) -> Void)?
+        var commit: ((Double) -> Void)?
+        private(set) var trackingPointer = false
 
-    override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
-        trackingPointer = true
-        begin?()
-        super.mouseDown(with: event)
-        trackingPointer = false
-        commit?(doubleValue)
-    }
-    @objc func adjusted() {
-        if trackingPointer { preview?(doubleValue) }
-        else { commit?(doubleValue) }
+        @objc func adjusted(_ slider: NSSlider) {
+            // Use the stock AppKit control's continuous actions. Tracking owns
+            // the thumb until release, even as AVPlayer publishes clock ticks.
+            switch NSApp.currentEvent?.type {
+            case .leftMouseDown, .leftMouseDragged:
+                if !trackingPointer {
+                    trackingPointer = true
+                    begin?()
+                }
+                preview?(slider.doubleValue)
+            default:
+                // Mouse-up, keyboard and accessibility changes seek once.
+                trackingPointer = false
+                commit?(slider.doubleValue)
+            }
+        }
     }
 }

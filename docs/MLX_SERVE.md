@@ -4,7 +4,7 @@ yt2zh 可使用用户已经启动的 MLX-Serve 本机服务，执行主翻译、
 
 ## 连接本机服务
 
-1. 准备本机已下载模型。文本推理可使用上游支持的 MLX 模型目录或 GGUF 文件。Index 团队为本项目默认的主译和改写模型提供多种 GGUF 量化，请从对应模型的文件列表选择合适的一份。[主译 Index-Translate-9B](https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF) · [改写 Index-Homura-9B](https://huggingface.co/IndexTeam/Index-Homura-9B-GGUF)
+1. 优先复用本机已有的完整原生 MLX 模型。已实测 Index-Translate-9B 的 oQ4 转换可以主译，模型清单中的 ID 取决于引擎目录。缺模型时，主译可查看 mlx-community 发布的 MXFP8 转换，它使用不同量化，本次未实测。改写可查看 Index 作者的 Homura 模型介绍，当前未验证它与此引擎的组合。[主译原生 MLX 权重](https://huggingface.co/mlx-community/Index-Translate-9B-MLX-mxfp8) · [主译作者说明](https://huggingface.co/IndexTeam/Index-Translate-9B) · [改写作者说明](https://huggingface.co/IndexTeam/Index-Homura-9B)
 2. 在 MLX-Serve 打开已经下载的模型。已安装该 CLI 时，也可用下面的命令指定本地模型目录。端口 11234 用于这个独立服务。[上游启动参数](https://github.com/ddalcu/mlx-serve/blob/db773c8f010fbff385112dcc43a692c33df04483/docs/cli.md)
 
    ```sh
@@ -12,7 +12,7 @@ yt2zh 可使用用户已经启动的 MLX-Serve 本机服务，执行主翻译、
    ```
 
 3. 在 yt2zh 的「新建任务 → 模型与服务」中，为主翻译或时长改写选择「MLX-Serve（本机）」。语音识别要先选外部服务。默认地址为 `http://127.0.0.1:11234/v1`，可在「服务地址与能力声明」修改。若服务要求密钥，在那里填写专属环境变量名，并在启动 yt2zh 的环境中设置其值。
-4. 在「检查模型与内存」运行本地预检，展开服务返回的模型清单，复制实际 ID 到相应角色。引擎的 ID 可能和 Hugging Face 仓库名、权重文件名或 LM Studio 中的别名不同。输入项目默认的两个文本模型 ID 时，界面也提供其作者发布的 GGUF 模型页。
+4. 在「检查模型与内存」运行本地预检，展开服务返回的模型清单，复制实际 ID 到相应角色。引擎的 ID 可能和 Hugging Face 仓库名、权重文件名或 LM Studio 中的别名不同。使用项目默认模型名时，界面按服务给出 Hugging Face 页面。只有 LM Studio 默认指向作者的 GGUF 文件。
 
 ## 角色与边界
 
@@ -28,8 +28,24 @@ MLX-Serve 有用默认模型回答未知模型名称的路径，也支持通过 
 
 yt2zh 使用本地 HTTP 协议对接；源码包无需附带 MLX-Serve 或权重。上游 Mac App 要求 Apple Silicon 和 macOS 26.2 或更高版本。引擎自身代码采用 MIT，分发物所含的 MLX、llama.cpp 等组件各有许可与署名。后续若改为随 App 分发，应另外核查精确版本的依赖、许可、平台与签名。权重许可见各自模型卡。[上游安装说明](https://github.com/ddalcu/mlx-serve/blob/db773c8f010fbff385112dcc43a692c33df04483/README.md) · [LICENSE](https://github.com/ddalcu/mlx-serve/blob/db773c8f010fbff385112dcc43a692c33df04483/LICENSE) · [NOTICE](https://github.com/ddalcu/mlx-serve/blob/db773c8f010fbff385112dcc43a692c33df04483/NOTICE)
 
-本次已核对上述固定提交，并用回环 HTTP 夹具验证聊天、结构化输出、转写请求、缺词时及缺模型阻断。尚需用真实 MLX-Serve 与实际模型组合测量译文、速度、内存和识别质量。
+### 上游 v26.11.4 的 macOS 发行物
 
-### 已核对的 macOS CLI 发行物
+2026 年 12 月在 arm64、macOS 26.7.1 上核对 GitHub 发行清单和下载文件。DMG 和独立 CLI 的最低系统均为 macOS 26.2。用宿主 macOS 签名服务检查，DMG 内 App、引擎、所有动态库与嵌套框架通过严格签名验证，Gatekeeper 识别为已公证的 Developer ID。独立 CLI 及其六个动态库也逐件通过宿主签名验证。早期受限沙箱检查曾对两种发行物返回签名无效；相同字节在宿主系统验证通过。[官方发行与两个下载入口](https://github.com/ddalcu/mlx-serve/releases/tag/v26.11.4)
 
-在 Apple Silicon、macOS 26.7.1 上核对上游 v26.11.4 的独立 CLI 压缩包，98,362,127 字节，SHA-256 为 `2079e8649b4a25aed267bf43117ef23b026c833453f0cdd0eff2d328aa1e0832`，与上游记录一致。CLI 的 Mach-O 最低系统为 macOS 26.2。本机对原始可执行文件和多个附带动态库运行 `codesign --verify --strict` 返回签名无效，此次未执行该版本。已有可信安装的用户可按上面的本机接口配置；该特定发行物暂不能作为已验证的首次安装路线。[官方 v26.11.4 发布](https://github.com/ddalcu/mlx-serve/releases/tag/v26.11.4)
+| 发行文件 | 字节 | 核实的 SHA-256 |
+|---|---:|---|
+| MLX-Serve.dmg | 117831884 | `887a58d855c2081d12c2df9a42267cda1642617d8dd836dcdb3a4f2614bb270d` |
+| mlx-serve-bin-macos-arm64.tar.gz | 98362127 | `2079e8649b4a25aed267bf43117ef23b026c833453f0cdd0eff2d328aa1e0832` |
+
+### 真实模型结果
+
+在只读挂载的官方 DMG 上独立启动引擎，使用空的私有用户目录、安全策略禁止引擎主动联网，模型取自磁盘上的只读副本。yt2zh App 包内的生产客户端成功读取回环服务的实际模型清单，并在提交生成前阻止了缺少的模型 ID。两次尝试均未下载权重、改动已有推理服务或安装应用。
+
+| 主译权重 | 真实结果 |
+|---|---|
+| 本机原生 MLX，Index-Translate-9B-oQ4 | 使用清单返回的 `IndexTeam/Index-Translate-9B-oQ4`，包内字幕翻译后端把 “Please close the window.” 译为“请关窗。”。一次冷启动请求耗时 2.14 秒，输入 402 token，输出 7 token，正常结束。上游记录该模型驻留 4.92 GB。这是单句观测。 |
+| Index-Translate-9B.Q4_K_S.gguf | 相同版本引擎通过 llama.cpp 成功加载权重，但在首个字幕请求的提示词处理阶段因 `ubatch->embd_state` 断言退出。这个版本和权重组合请选原生 MLX；此结果限于 MLX-Serve 的 GGUF 执行路径。 |
+
+另用 yt2zh 包内正常 CLI 把一段 25.325 秒真实演讲的两句英文字幕译成中文。原生 MLX 服务按配置接收两次请求，分别用于结构化上下文和逐句翻译。6.644 秒后，任务生成中文字幕和双语字幕，两句时间与导入原文一致。自动检查通过。人工复核发现一处领域术语偏差和一处英语词漏译，导出前仍需逐句校对。此任务选用了纯字幕输出。
+
+转写协议与词时间要求经过回环夹具验证，真实 ASR、时长改写质量及长时间运行仍需独立测量。上游的模型注册、聊天协议和 llama.cpp 路径可以按固定版本复核。[本地引擎与 GGUF 启动参数](https://github.com/ddalcu/mlx-serve/blob/45df50e9adf7975bf31ee198c7440ec511c6162e/docs/cli.md#L30-L56) · [接口协议](https://github.com/ddalcu/mlx-serve/blob/45df50e9adf7975bf31ee198c7440ec511c6162e/docs/api.md)

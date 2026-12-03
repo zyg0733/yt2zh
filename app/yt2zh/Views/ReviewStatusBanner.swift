@@ -4,6 +4,18 @@ import AppKit
 @MainActor
 struct ReviewStatusBanner: View {
     @ObservedObject var job: JobViewModel
+    @EnvironmentObject private var store: JobStore
+
+    private struct RefreshRequest: Equatable {
+        let jobID: String
+        let state: String
+        let connection: UUID
+    }
+    private var refreshRequest: RefreshRequest? {
+        guard job.fileOperation == nil, !job.isActionInProgress, job.status.state.isIdle,
+              !job.isAwaitingSourceReview, let connection = store.connectionIdentity else { return nil }
+        return RefreshRequest(jobID: job.id, state: job.status.state.rawValue, connection: connection)
+    }
     var body: some View {
         Group {
             if !job.isAwaitingSourceReview && job.status.state.isIdle && job.status.stageStatus(.translate) == .done {
@@ -50,6 +62,8 @@ struct ReviewStatusBanner: View {
                 .accessibilityIdentifier("review.resultStatus")
             }
         }
-        .task(id: job.status.state) { await job.refreshReview() }
+        .task(id: refreshRequest) {
+            if refreshRequest != nil { await job.refreshReview() }
+        }
     }
 }

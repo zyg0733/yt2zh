@@ -474,6 +474,18 @@ def _closed_native_owner(root, group, followup=None):
                 or not result.get('finished_at') or not any(step.get('name') == 'xcode_build'
                     and step.get('status') == 'FAIL' and step.get('exit_code') == 65 for step in result.get('steps', []))):
             raise CacheError('no matching completed Xcode build-failure receipt')
+    elif group.get('outcome') == 'SUCCESS' and group['authorized_workspaces'] == [str(root)]:
+        # A direct Xcode build owns its DerivedData itself. Its terminal
+        # receipt is independent of the separate package publication path.
+        steps = [step for step in result.get('steps', []) if step.get('name') == 'xcode_build']
+        if (group['native_roots'] != [str(owner / 'DerivedData')]
+                or result.get('scope') != 'native_development_NOT_user_acceptance'
+                or result.get('status') != 'PASS_NATIVE_DEVELOPMENT_ONLY'
+                or result.get('xcode_build') != 'PASS' or not result.get('finished_at')
+                or result['compiler_cache'].get('status') != 'IDLE'
+                or len(steps) != 1 or steps[0].get('exit_code') != 0 or steps[0].get('status') != 'PASS'
+                or not _owned(root, owner / 'Build.xcresult/Info.plist').is_file()):
+            raise CacheError('no matching completed standalone Xcode build receipt')
     elif group.get('outcome') == 'SUCCESS':
         workspace = owner / 'workspace'
         child = _owned(root, workspace / 'tests_evidence/native/result.json')

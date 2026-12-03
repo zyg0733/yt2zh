@@ -140,7 +140,7 @@ def test_segment_and_options_field_names_v9():
     assert set(JobStatus.model_fields) == {
         "job_id", "url", "title", "state", "current_stage", "stages",
         "job_dir", "error", "runtime_wait", "created_at", "review_checkpoint", "output_format", "subtitle_imported",
-        "source_review_checkpoint", "review_checkpoint_kind",
+        "source_review_checkpoint", "review_checkpoint_kind", "source_preview",
     }
 
 
@@ -177,6 +177,10 @@ def test_job_status_contract_example():
     assert s.current_stage == "transcribe"
     assert s.stages["separate"] == "skipped"
     assert json.loads(s.model_dump_json())["stages"] == JOB_STATUS_JSON["stages"]
+    assert s.source_preview is None and "source_preview" not in s.model_dump()
+    preview = {"title": "Example", "duration_seconds": 12.5, "cover_sha256": "a" * 64}
+    with_preview = JobStatus.model_validate({**JOB_STATUS_JSON, "source_preview": preview})
+    assert json.loads(with_preview.model_dump_json())["source_preview"] == preview
 
 
 @pytest.mark.parametrize("payload", SSE_EXAMPLES)

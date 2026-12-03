@@ -135,13 +135,17 @@ struct ProviderProfile: Codable, Equatable, Sendable, Identifiable {
         }
     }
     var displayName: String { name.isEmpty ? dialect.displayName : name }
-    func manualGGUFPage(modelID: String) -> URL? {
-        guard deployment == .local, [.lmstudio, .mlxServe].contains(dialect) else { return nil }
-        switch modelID.lowercased() {
-        case "index-translate-9b": return URL(string: "https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF")
-        case "index-homura-9b": return URL(string: "https://huggingface.co/IndexTeam/Index-Homura-9B-GGUF")
+    func manualIndexModelPage(modelID: String) -> URL? {
+        guard deployment == .local else { return nil }
+        let repo: String
+        switch (dialect, modelID.lowercased()) {
+        case (.lmstudio, "index-translate-9b"): repo = "IndexTeam/Index-Translate-9B-GGUF"
+        case (.lmstudio, "index-homura-9b"): repo = "IndexTeam/Index-Homura-9B-GGUF"
+        case (.mlxServe, "index-translate-9b"): repo = "mlx-community/Index-Translate-9B-MLX-mxfp8"
+        case (.mlxServe, "index-homura-9b"): repo = "IndexTeam/Index-Homura-9B"
         default: return nil
         }
+        return URL(string: "https://huggingface.co/\(repo)")
     }
 }
 

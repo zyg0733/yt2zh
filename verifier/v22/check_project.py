@@ -105,7 +105,7 @@ def main(argv=None):
                            '--output', str(output / 'python-full')], timeout=1800)
         result_path = output / 'python-full/result.json'
         result = json.loads(result_path.read_text()) if result_path.exists() else {}
-        expected = dict(tests=4682, failures=0, errors=0, skipped=0)
+        expected = dict(tests=4683, failures=0, errors=0, skipped=0)
         checks.append(dict(name='python_full_counts', status='PASS' if result.get('status') == 'PASS'
             and result.get('totals') == expected else 'FAIL', totals=result.get('totals')))
     else:

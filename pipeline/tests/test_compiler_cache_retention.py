@@ -397,6 +397,36 @@ def test_review_archive_requires_terminal_receipt_exact_bytes_and_exclusive_acce
     assert preserved.exists() and (owner / 'diagnostic.dia').exists()
 
 
+def test_successful_standalone_xcode_archive_binds_its_own_receipt(owned, monkeypatch):
+    owner = owned.root / 'tests_evidence/standalone-native'
+    derived = owner / 'DerivedData'
+    session = owned.acquire('native', label='standalone-native', native_roots=[derived])
+    leaf = put(derived / 'Index.noindex/DataStore/v5/records/AB/Header+Category.h-123AB', b'IDXRfixture')
+    product = put(derived / 'Build/Products/Debug/example.app/Contents/MacOS/example', b'fixture')
+    session.finish(success=True)
+    cache._cli(['--root', str(owned.root), 'clear', '--apply'])
+    receipt = {'scope': 'native_development_NOT_user_acceptance', 'status': 'PASS_NATIVE_DEVELOPMENT_ONLY',
+               'xcode_build': 'PASS', 'finished_at': 'test',
+               'compiler_cache': {'id': session.identifier, 'status': 'IDLE'},
+               'steps': [{'name': 'xcode_build', 'status': 'PASS', 'exit_code': 0}]}
+    record = put(owner / 'result.json', json.dumps(receipt).encode())
+    put(owner / 'Build.xcresult/Info.plist')
+    def exited(pid, signal):
+        raise ProcessLookupError()
+    monkeypatch.setattr(cache.os, 'kill', exited)
+    monkeypatch.setattr(cache.subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess([], 1, b'', b''))
+    plan = cache._archive_reviewed_native(owned.root, session.identifier, None)
+    receipt['steps'][0]['exit_code'] = 65
+    record.write_text(json.dumps(receipt))
+    with pytest.raises(cache.CacheError, match='standalone'):
+        cache._archive_reviewed_native(owned.root, session.identifier, plan['token'])
+    receipt['steps'][0]['exit_code'] = 0
+    record.write_text(json.dumps(receipt))
+    done = cache._archive_reviewed_native(owned.root, session.identifier, plan['token'])
+    assert (Path(done['archive']) / leaf.relative_to(derived)).read_bytes() == b'IDXRfixture'
+    assert product.read_bytes() == b'fixture'
+
+
 def test_review_archive_follows_current_committed_parent_and_borrowed_child(owned, monkeypatch):
     root = owned.root
     owner = root / 'tests_evidence/prepare'
