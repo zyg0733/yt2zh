@@ -1,0 +1,31 @@
+name: First install from source on a fresh Mac
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build-and-install:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the fresh account before building
+        run: python3 tools/first_install/run.py before-build
+      - name: Set up source build tools
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          brew list --versions python@3.13 >/dev/null || brew install python@3.13
+          echo "BUILD_PYTHON=$(brew --prefix python@3.13)/bin/python3.13" >> "$GITHUB_ENV"
+      - name: Build from the public user entry point
+        run: bash app/scripts/build_local.sh
+      - name: Install, check model guidance, and play the generated movie muted
+        run: python3 tools/first_install/run.py verify
+      - name: Keep verification receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: first-install-receipts
+          path: build/first-install-receipts/*.json
+          retention-days: 7
+          if-no-files-found: warn

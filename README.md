@@ -11,9 +11,24 @@
 
 下载后，任务列表显示标题、封面和时长。自定义名称优先，仍可搜索视频原标题或链接。缺少旧资料时，可在空闲任务的详情里点「补全标题与封面」。
 
-## 第一次体验
+## 从源码构建完整 Mac App
 
-当前交付形式为开发源码。运行完整 Mac 工作台需要 Apple Silicon、macOS 15+、支持 Swift 6 的 Xcode、XcodeGen、uv、FFmpeg/ffprobe；在线导入还需要 yt-dlp 和 Deno。开发环境依赖与模型权重分开安装。
+此版本通过 GitHub Releases 发布源码。准备一台 Apple Silicon Mac（macOS 15 或更新版本），安装完整版 Xcode（已验证 16.4），首次打开并完成组件安装。构建还需要 XcodeGen 和带 pip 或 packaging 的 Python 3.11+。如果使用 Homebrew，可执行 `brew install xcodegen python@3.13`。
+
+下载 Release 中的源码并解压到新目录，在包含此 README 的目录里执行：
+
+```bash
+BUILD_PYTHON=python3.13 bash app/scripts/build_local.sh
+open app/build/Build/Products/Release/yt2zh.app
+```
+
+第一条命令按仓库中的两个 SHA-256 锁下载并校验依赖，构建 FFmpeg，将 Python 管线和 MLX 推理运行时装入 App，再做本机 ad-hoc 签名和原生运行检查。首次构建需要联网。内附 FFmpeg、ffprobe、yt-dlp 和 Deno，运行成品无需另装这些工具。可以把生成的 `yt2zh.app` 拖到个人「应用程序」文件夹；本机自建无需 Apple Developer 账号。[主运行时锁](runtime/runtime.lock.json) · [MLX 运行时锁](runtime/alignment.runtime.lock.json)
+
+第一次打开 App，进入「模型中心」。检查已安装的本地模型；缺少某个角色时，点该角色的 Hugging Face 链接，手动下载所需权重，选取模型目录后重新检查。模型保存在 App 外，更换源码构建可以继续使用。[本地模型与四个角色](docs/MLX_SERVE.md)
+
+## 开发模式与字幕示例
+
+开发 Swift 界面时可使用 Debug 工作流。先安装 uv、XcodeGen 和完整版 Xcode；使用在线导入时另行准备 FFmpeg、ffprobe、yt-dlp 和 Deno。
 
 ```bash
 bash app/scripts/setup_dev.sh
@@ -21,7 +36,7 @@ bash app/scripts/build_app.sh
 bash app/scripts/launch_dev.sh
 ```
 
-这三步能启动开发界面。运行真实任务时，在「模型中心」检查本地模型。打包版自带执行识别、主译、时长改写和配音的运行时。源码版还需准备锁定的本机 MLX 运行时，开发环境默认在 `build/alignment-runtime/bin/python3` 查找该解释器，也可显式设置 `YT2ZH_ALIGNMENT_PYTHON`。所需版本见[音频运行时规格](runtime/alignment.runtime.spec.json)。
+Debug 界面连接开发 sidecar。若要通过 Debug 运行真实模型，可用 `YT2ZH_ALIGNMENT_PYTHON` 指定已组装好的 MLX 运行时解释器。上面的自建 Release 已包含解释器。[音频运行时规格](runtime/alignment.runtime.spec.json)
 
 也可以先用两句示例字幕体验「导入 → 生成字幕 → 查看任务」，无需 YouTube 链接或模型。以下命令在项目根目录执行，使用显式 Mock，示例输出仅用于熟悉流程。
 

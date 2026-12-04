@@ -40,6 +40,7 @@ def test_reject_private_paths_and_linked_inputs_before_publication(tmp_path):
     private = tmp_path / ".env.local"
     private.write_text("synthetic fixture")
     for name in ("../outside.swift", "app/../outside.swift", "app/.env.local", "app/build/model.swift",
+                 ".github/workflows/local-only.yml",
                  "app/model.safetensors", "app/yt2zh/Resources/python-runtime/fake.py"):
         with pytest.raises(ValueError):
             read_source(tmp_path, name)

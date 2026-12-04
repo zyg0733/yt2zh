@@ -1,3 +1,4 @@
+.github/workflows/first-install.yml
 .github/workflows/native-development.yml
 .gitignore
 CONTRIBUTING.md
@@ -59,6 +60,7 @@ app/UITests/NativeUITestFixture.swift
 app/UITests/StartupDiagnosticsTests.swift
 app/project.yml
 app/scripts/build_app.sh
+app/scripts/build_local.sh
 app/scripts/create_dmg.sh
 app/scripts/launch_dev.sh
 app/scripts/setup_dev.sh
@@ -418,6 +420,10 @@ tools/build_retention.py
 tools/candidate_readiness.py
 tools/compiler_cache_retention.py
 tools/export_public_source.py
+tools/first_install/FirstInstallTests.swift
+tools/first_install/Host.swift
+tools/first_install/project.yml
+tools/first_install/run.py
 tools/local_test_build.py
 tools/macho_runtime.py
 tools/native_development.py

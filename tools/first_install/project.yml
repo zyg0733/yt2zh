@@ -1,0 +1,31 @@
+name: FirstInstall
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_IDENTITY: "-"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  Host:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources: [Host.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.yt2zh.verification-host
+  FirstInstallTests:
+    type: bundle.ui-testing
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources: [FirstInstallTests.swift]
+    dependencies:
+      - target: Host
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.yt2zh.first-install-tests
+      TEST_TARGET_NAME: Host
+schemes:
+  FirstInstall:
+    build:
+      targets:
+        Host: all
+    test:
+      targets: [FirstInstallTests]

@@ -6,7 +6,7 @@
 
 ## 定向验证
 
-只运行涉及的文件或类。每次使用新的证据目录。以下命令使用首页「第一次体验」里的根目录 `.venv`（Python 3.11+），分别演示 Python 和 Swift Core 的选择方式。
+只运行涉及的文件或类。每次使用新的证据目录。以下命令使用首页「开发模式与字幕示例」里的根目录 `.venv`（Python 3.11+），分别演示 Python 和 Swift Core 的选择方式。
 
 ```bash
 .venv/bin/python -B tools/run_tests.py --file test_media_inspection.py --output tests_evidence/contributor-inspection-01

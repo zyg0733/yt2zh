@@ -29,7 +29,7 @@ def read_source(root: Path, name: str) -> bytes:
     p = PurePosixPath(name)
     if p.is_absolute() or p.as_posix() != name or ".." in p.parts or "\\" in name:
         raise ValueError(f"Invalid public source path: {name}")
-    workflow = name == ".github/workflows/native-development.yml"
+    workflow = name in {".github/workflows/native-development.yml", ".github/workflows/first-install.yml"}
     if name not in ROOT_FILES and not workflow:
         if (not p.parts or p.parts[0] not in {"app", "pipeline", "docs", "tools", "runtime", "verifier"}
                 or any(part.startswith(".") or part in PRIVATE_PARTS or part.endswith((".app", ".xcodeproj")) for part in p.parts)
