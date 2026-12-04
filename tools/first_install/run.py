@@ -131,8 +131,9 @@ def verify_ui():
                               stderr=subprocess.STDOUT, text=True) as proc:
             for line in proc.stdout:
                 print(line, end="", flush=True)
-                if line.startswith("FIRST_INSTALL "):
-                    markers.append(line.removeprefix("FIRST_INSTALL ").strip())
+                match = re.search(r"FIRST_INSTALL ((?:role|manual_links|colored_samples|paused_seconds)=.*)$", line)
+                if match:
+                    markers.append(match[1].strip())
             code = proc.wait()
         # xcresult is authoritative, including failures during launch or installation.
         # Also require one test to prevent an empty filter reporting green.

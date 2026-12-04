@@ -20,7 +20,7 @@ jobs:
       - name: Build from the public user entry point
         run: bash app/scripts/build_local.sh
       - name: Install, check model guidance, and play the generated movie muted
-        run: python3 tools/first_install/run.py verify
+        run: '"$BUILD_PYTHON" tools/first_install/run.py verify'
       - name: Keep verification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

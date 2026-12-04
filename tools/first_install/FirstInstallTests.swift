@@ -3,11 +3,22 @@ import XCTest
 
 @MainActor
 final class FirstInstallTests: XCTestCase {
+    private var launchedApp: XCUIApplication?
+
+    override func tearDown() async throws {
+        await MainActor.run {
+            if let app = launchedApp, app.state != .notRunning, (testRun?.failureCount ?? 0) > 0 {
+                print("Installed application at failure:\n" + String(app.debugDescription.prefix(22000)))
+            }
+        }
+    }
+
     private func installedApp() throws -> XCUIApplication {
         continueAfterFailure = false
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/yt2zh.app")
         XCTAssertEqual(Bundle(url: url)?.bundleIdentifier, "com.yt2zh.app")
         let app = XCUIApplication(url: url)
+        launchedApp = app
         app.launch()
         XCTAssertEqual(app.state, .runningForeground)
         return app
@@ -43,7 +54,7 @@ final class FirstInstallTests: XCTestCase {
             print("FIRST_INSTALL role=\(role) missing=true")
         }
         let links = elements.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "手动下载权重", "手动下载权重"))
-        let directories = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "选择目录", "选择目录"))
+        let directories = elements.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "选择目录", "选择目录"))
         XCTAssertEqual(links.count, 4)
         XCTAssertEqual(directories.count, 4)
         for element in links.allElementsBoundByIndex + directories.allElementsBoundByIndex {
@@ -114,7 +125,9 @@ final class FirstInstallTests: XCTestCase {
         toggle.click()
         until({ self.text(toggle).contains("播放") })
         let paused = clockSeconds(clock)
-        app.buttons["前进五秒"].click()
+        let forward = app.buttons["前进五秒"]
+        scrollTo(forward, in: app)
+        forward.click()
         until({ abs(self.clockSeconds(clock) - paused - 5) < 0.4 })
         let seekTime = clockSeconds(clock)
         XCTAssertTrue(text(mute).contains("取消静音"))
