@@ -114,6 +114,7 @@ def verify_ui():
     directory = Path(tempfile.mkdtemp(prefix="first-install-", dir=os.environ["RUNNER_TEMP"]))
     project = directory / "harness"
     shutil.copytree(ROOT / "tools/first_install", project)
+    (project / "installed-app-path.txt").write_text(str(APP.resolve(strict=True)))
     run(["xcodegen", "generate", "--spec", project / "project.yml", "--project", project])
     common = ["xcodebuild", "-scheme", "FirstInstall", "-project", project / "FirstInstall.xcodeproj",
               "-destination", "platform=macOS,arch=arm64", "-parallel-testing-enabled", "NO",
@@ -124,6 +125,7 @@ def verify_ui():
                          ("playback", "testInstalledAppPlaysLocalMovieMuted")):
         if name == "playback":
             seed_movie(directory)
+        run(["/usr/bin/open", "-a", APP])
         cmd = common + ["test-without-building", "-only-testing:FirstInstallTests/FirstInstallTests/" + method,
                         "-resultBundlePath", directory / (name + ".xcresult")]
         markers = []

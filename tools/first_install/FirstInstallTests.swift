@@ -15,11 +15,17 @@ final class FirstInstallTests: XCTestCase {
 
     private func installedApp() throws -> XCUIApplication {
         continueAfterFailure = false
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/yt2zh.app")
-        XCTAssertEqual(Bundle(url: url)?.bundleIdentifier, "com.yt2zh.app")
-        let app = XCUIApplication(url: url)
+        // The test runner has its own container home. The installer supplies
+        // the path it verified and launched using Launch Services.
+        let pathFile = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "installed-app-path", withExtension: "txt"))
+        let path = try String(contentsOf: pathFile, encoding: .utf8)
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.yt2zh.app")
+        let actual = running.compactMap { $0.bundleURL?.standardizedFileURL.path }
+        XCTAssertEqual(actual, [URL(fileURLWithPath: path).standardizedFileURL.path],
+                       "The visible process must be the installed copy. Observed \(actual)")
+        let app = XCUIApplication(bundleIdentifier: "com.yt2zh.app")
         launchedApp = app
-        app.launch()
+        app.activate()
         XCTAssertEqual(app.state, .runningForeground)
         return app
     }

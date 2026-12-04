@@ -16,7 +16,10 @@ targets:
     type: bundle.ui-testing
     platform: macOS
     deploymentTarget: "15.0"
-    sources: [FirstInstallTests.swift]
+    sources:
+      - FirstInstallTests.swift
+      - path: installed-app-path.txt
+        buildPhase: resources
     dependencies:
       - target: Host
     settings:
