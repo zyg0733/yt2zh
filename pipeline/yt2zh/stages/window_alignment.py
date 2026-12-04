@@ -248,7 +248,7 @@ def _shorten_group(ctx, prepared, group, clips, capacity, sr, context):
                 assert_no_uncommitted_alignment_operation(ctx.job_dir, operation)
                 with request_scope(ctx, operation, "align"):
                     text = rewriter.rewrite_for_duration(segment.text, segment.text_zh or "",
-                                                         budget, copy.deepcopy(terms))
+                                                         budget, align.terms_for_shortening(terms, segment.id))
             except JobCanceledError:
                 raise
             except Exception as error:

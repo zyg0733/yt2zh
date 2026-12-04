@@ -18,3 +18,5 @@
 ## 本地源码包
 
 `python3 tools/export_public_source.py --output build/yt2zh-source.zip` 从明确列出的文件生成新归档，保留源码和第三方许可，生成逐文件摘要。更新需要公开的源码路径时同步更新 `docs/public-source-files.txt`。发布仓库或 GitHub Release 是独立动作。
+
+在公开源码工作树执行 `git config --local core.hooksPath tools/git-hooks` 启用提交检查，或在提交前手动运行 `python3 tools/export_public_source.py --check-index`。检查读取 Git 暂存区的实际内容，即使文件随后已在工作区改回也能发现。仅提交维护清单中的产品源码、用户指南、许可和自编示例。请将研究笔记、截图、原始媒体、字幕、模型输出与运行回执保存在本机的 `tests_evidence/`。审查代码差异时也要检查注释和测试样本是否包含真实用户内容。

@@ -101,6 +101,9 @@ struct JobDetailView: View {
                     .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 }
                 WorkflowProgressView(job: job)
+                if job.isStreamConnected, let current = job.inferenceActivity {
+                    InferenceActivityView(sample: current)
+                }
                 if job.status.state == .awaitingReview { checkpointCard }
                 controls
                 if !job.hasNoMedia && !isProcessing && job.status.stageStatus(.download) == .done {
@@ -968,6 +971,58 @@ private struct FillSourcePreviewButton: View {
             } catch {
                 if !Task.isCancelled { feedback = error.localizedDescription }
             }
+        }
+    }
+}
+
+private struct InferenceActivityView: View {
+    let sample: NativeInferenceActivity
+
+    private var title: String {
+        switch sample.activity.phase {
+        case .loading: "正在载入本机模型"
+        case .prefill: "正在读取输入"
+        case .generate: "正在生成文字"
+        case .complete: "本次文本生成完成"
+        case .stopped: "本次生成已停止"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: "cpu").foregroundStyle(.secondary)
+                Text(title).font(.callout.weight(.medium))
+                Spacer(minLength: 8)
+                Text(sample.role == "rewrite" ? "时长改写" : "主翻译")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(sample.model).font(.caption).foregroundStyle(.secondary)
+            if let prompt = sample.activity.promptTokens {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { measurements(prompt) }
+                    VStack(alignment: .leading, spacing: 2) { measurements(prompt) }
+                }
+                .font(.caption.monospacedDigit())
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("job.nativeInference")
+    }
+
+    @ViewBuilder private func measurements(_ prompt: Int) -> some View {
+        if sample.activity.phase == .prefill, let processed = sample.activity.processedTokens {
+            Text("输入 \(processed) / \(prompt) tokens")
+        } else {
+            Text("输入 \(prompt) tokens")
+        }
+        if let cached = sample.activity.cachedTokens, cached > 0 { Text("复用 \(cached)") }
+        if let count = sample.activity.generatedTokens { Text("已生成 \(count) tokens") }
+        if let speed = sample.activity.tokensPerSecond {
+            Text("\(speed.formatted(.number.precision(.fractionLength(1)))) tokens/s")
         }
     }
 }

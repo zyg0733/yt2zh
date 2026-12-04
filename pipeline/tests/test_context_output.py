@@ -62,23 +62,31 @@ def test_structured_mode_refuses_text_wrappers_without_fallback(content):
     assert failure.value.execution_state == "invalid_response" and len(client.calls) == 1
 
 
-@pytest.mark.parametrize("damage", ["missing", "extra", "blank_summary", "summary_type", "huge_summary", "terms_type", "too_many", "blank_term", "term_extra", "term_type"])
-def test_invalid_context_structure_is_blocked_without_fallback(damage):
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("missing", "字段集合不符（实际 1 项）"), ("extra", "字段集合不符（实际 3 项）"),
+    ("blank_summary", "摘要应为非空文本"), ("summary_type", "摘要应为非空文本"),
+    ("huge_summary", "摘要长度超限（2049/2048）"), ("terms_type", "候选集合应为数组"),
+    ("too_many", "候选数量超限（21/20）"), ("blank_term", "第 1 个候选需要两项非空文本"),
+    ("term_extra", "第 1 个候选的对象结构不符"), ("term_type", "第 1 个候选需要两项非空文本"),
+])
+def test_invalid_context_structure_is_blocked_without_fallback(damage, diagnostic):
     data = json.loads(json.dumps(VALID))
     if damage == "missing": data.pop("summary")
-    elif damage == "extra": data["extra"] = "unwanted"
+    elif damage == "extra": data["private-column"] = "private-value"
     elif damage == "blank_summary": data["summary"] = "   "
     elif damage == "summary_type": data["summary"] = 1
     elif damage == "huge_summary": data["summary"] = "字" * 2049
     elif damage == "terms_type": data["terms"] = {}
     elif damage == "too_many": data["terms"] *= 21
     elif damage == "blank_term": data["terms"][0]["zh"] = "   "
-    elif damage == "term_extra": data["terms"][0]["extra"] = "unwanted"
+    elif damage == "term_extra": data["terms"][0]["private-column"] = "private-value"
     else: data["terms"][0]["en"] = 1
     client = Client(content=json.dumps(data))
     with pytest.raises(OmlxError) as failure:
         OmlxTranslate(client=client, context_output="json_schema").summarize_terms(SEGMENTS)
     assert failure.value.execution_state == "invalid_response" and len(client.calls) == 1
+    assert diagnostic in str(failure.value)
+    assert "private-column" not in str(failure.value) and "private-value" not in str(failure.value)
 
 
 @pytest.mark.parametrize("mode", ["prompt_json", "json_schema"])

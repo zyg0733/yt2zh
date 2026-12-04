@@ -44,7 +44,7 @@ def inspect_text(role, model_path=None):
                 capabilities=dict(CAPABILITIES))
 
 
-def _read_message(pipe, deadline, check_cancel):
+def _read_message(pipe, deadline, check_cancel, *, request_id=None, on_progress=None):
     line = bytearray()
     while time.monotonic() < deadline:
         check_cancel()
@@ -54,15 +54,23 @@ def _read_message(pipe, deadline, check_cancel):
         if not block:
             raise OSError("文本模型进程提前退出")
         line.extend(block)
-        if len(line) > _LIMIT:
-            raise ValueError("文本模型响应过大")
-        if b"\n" in block:
-            if not line.endswith(b"\n") or b"\n" in line[:-1]:
+        while (end := line.find(b"\n")) >= 0:
+            if end >= _LIMIT:
+                raise ValueError("文本模型响应过大")
+            value = json.loads(line[:end])
+            del line[:end + 1]
+            if not isinstance(value, dict) or (request_id is not None and value.get("id") != request_id):
                 raise ValueError("文本模型响应协议无效")
-            value = json.loads(line)
-            if not isinstance(value, dict):
+            if "progress" in value:
+                if on_progress is None or set(value) != {"id", "progress"}:
+                    raise ValueError("文本模型进度协议无效")
+                on_progress(value["progress"])
+                continue
+            if line:
                 raise ValueError("文本模型响应协议无效")
             return value
+        if len(line) >= _LIMIT:
+            raise ValueError("文本模型响应过大")
     raise TimeoutError("文本模型请求超时")
 
 
@@ -154,6 +162,7 @@ class NativeTextClient(OmlxClient):
         super().__init__(**params)
         self.binding = binding
         self.role = role
+        self.cache_scope = secrets.token_hex(16)
 
     @property
     def origin(self):
@@ -175,12 +184,32 @@ class NativeTextClient(OmlxClient):
                    "temperature": kwargs.get("temperature", self.binding.temperature or 0)}
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         from yt2zh.text_worker import MAX_LINE_BYTES
-        if len(raw) > MAX_LINE_BYTES - 128:
+        if len(raw) > MAX_LINE_BYTES - 192:
             raise OmlxError("本机文本请求超过大小上限")
         digest = hashlib.sha256(raw).hexdigest()
         identity = [self.provider, self.role, self.binding.local_model_sha256, digest]
         key = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
-        metadata = dict(role=self.role, input_hash=digest, request_key=key, config_hash=self.request_config_hash)
+        operation_role = self.request_role if self.request_role != "inference" else self.role
+        metadata = dict(role=operation_role, input_hash=digest, request_key=key, config_hash=self.request_config_hash)
+        from yt2zh.request_state import inference_activity_sink
+        from yt2zh.schemas import NativeTextMetrics
+        activity_sink = inference_activity_sink()
+        request_id = secrets.token_hex(16)
+        def emit_activity(metrics):
+            if activity_sink:
+                stage, emit = activity_sink
+                emit(dict(type="inference", stage=stage, request_id=request_id, role=operation_role,
+                          model=model, activity=metrics))
+        finished = None
+        def progress(value):
+            nonlocal finished
+            metrics = NativeTextMetrics.model_validate(value).model_dump(exclude_none=True)
+            if metrics["phase"] == "complete":
+                finished = metrics
+            elif metrics["phase"] in ("prefill", "generate"):
+                emit_activity(metrics)
+            else:
+                raise ValueError("文本模型进度阶段无效")
         def observe(phase):
             if self.request_observer:
                 return self.request_observer(dict(metadata, phase=phase))
@@ -198,16 +227,17 @@ class NativeTextClient(OmlxClient):
                 self.validate_configuration()
                 worker = _worker_for(self.binding, self.role)
                 deadline = time.monotonic() + self.timeout
+                if worker.process is None or worker.process.poll() is not None:
+                    emit_activity({"phase": "loading"})
                 child = worker.start(self.role, deadline, self._check_cancel)
-                request_id = secrets.token_hex(16)
-                wire = json.dumps(dict(payload, id=request_id), separators=(",", ":"), allow_nan=False).encode() + b"\n"
+                wire = json.dumps(dict(payload, id=request_id, cache_scope=self.cache_scope,
+                                       progress=bool(activity_sink)), separators=(",", ":"), allow_nan=False).encode() + b"\n"
                 self._check_cancel()
                 observe("sent")
                 sent = True
                 _write_message(child.stdin, wire, deadline, self._check_cancel)
-                reply = _read_message(child.stdout, deadline, self._check_cancel)
-                if reply.get("id") != request_id:
-                    raise ValueError("文本模型请求标识不匹配")
+                reply = _read_message(child.stdout, deadline, self._check_cancel, request_id=request_id,
+                                      on_progress=progress if activity_sink else None)
                 if reply.get("ok") is False and isinstance(reply.get("error"), dict):
                     codes = {"TEXT_CONTEXT_LIMIT": "文本超过模型上下文，请缩短输入或调整输出预算",
                              "TEXT_REQUEST_INVALID": "本机文本请求的消息或参数无效",
@@ -221,6 +251,7 @@ class NativeTextClient(OmlxClient):
                 if reply.get("ok") is not True or not isinstance(response, dict) or response.get("model") != model:
                     raise ValueError("文本模型返回无效响应")
             except (OSError, ValueError, RecursionError, JobCanceledError, OmlxError) as error:
+                emit_activity({"phase": "stopped"})
                 if worker:
                     worker.close()
                 state = "rejected" if isinstance(error, OmlxError) and error.execution_state == "rejected" else "unknown" if sent else "not_sent"
@@ -233,6 +264,8 @@ class NativeTextClient(OmlxClient):
                 raise OmlxError("本机文本请求超时或进程中断" if sent else "本机文本运行环境启动失败",
                                 execution_state=state, error_kind="TEXT_WORKER_FAILED") from None
             observe("received")
+            if finished is not None:
+                emit_activity(finished)
             return response
         finally:
             _CALL_LOCK.release()

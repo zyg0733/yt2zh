@@ -16,6 +16,7 @@ from yt2zh.context_coverage import (LAYERED_CONTEXT_VERSION, LAYERED_MERGE_FAN_I
                                     NATIVE_GLOSSARY_CANDIDATES, layered_context_input)
 from yt2zh.errors import StageError
 from yt2zh.request_state import RequestJournal, RequestReplayBlocked, digest, request_scope
+from yt2zh.translation_glossary import source_key, term_in_text
 
 DIRECTORY = "04_context_objects"
 # Covers 64 original candidates, 20 accepted terms and JSON control escapes.
@@ -233,6 +234,8 @@ class LocalContext:
     start_rows: tuple[int, ...]
     end_rows: tuple[int, ...]
     summaries: tuple[str, ...]
+    # Retain chapter-specific meanings the global merge could not use.
+    local_terms: tuple[tuple[tuple[str, str], ...], ...] = ()
 
     def for_batch(self, lo, hi):
         start = bisect_right(self.end_rows, lo)
@@ -240,6 +243,14 @@ class LocalContext:
         if end - start > 2:
             return [self.summaries[start], self.summaries[end - 1]]
         return list(self.summaries[start:end])
+
+    def terms_for_cue(self, row, source, fixed):
+        start = bisect_right(self.end_rows, row)
+        end = bisect_left(self.start_rows, row + 1)
+        if end - start != 1 or not self.local_terms:
+            return []
+        return [{"en": en, "zh": zh} for en, zh in self.local_terms[start]
+                if source_key(en) not in fixed and term_in_text(en, source)][:3]
 
 
 def summarize(ctx, segments, cache: ContextObjects, check_inputs):
@@ -285,6 +296,9 @@ def summarize(ctx, segments, cache: ContextObjects, check_inputs):
              "glossary_origin": "automatic", "context_coverage": coverage}
     if leaf_audits:
         terms["leaf_glossary_audits"] = leaf_audits
+    shared = {source_key(term["en"]) for term in terms["terms"]}
+    local_terms = tuple(tuple((term["en"], term["zh"]) for term in leaf["terms"]
+                              if source_key(term["en"]) not in shared) for leaf in leaves)
     return (terms,
             LocalContext(tuple(chunk.start_row for chunk in chunks), tuple(chunk.end_row for chunk in chunks),
-                         tuple(result["summary"] for result in leaves)))
+                         tuple(result["summary"] for result in leaves), local_terms))

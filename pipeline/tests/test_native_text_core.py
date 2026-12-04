@@ -219,3 +219,98 @@ def test_native_context_protocol_changes_only_built_in_translate_fingerprint(mon
     assert config.role_fingerprint("translate") != baseline["translate"]
     assert all(config.role_fingerprint(role) == baseline[role] for role in ("asr", "rewrite", "tts"))
     assert all(external.role_fingerprint(role) == digest for role, digest in external_baseline.items())
+
+
+def test_partial_and_coalesced_inference_frames_keep_identifiers_and_hide_content():
+    import os
+    import time
+    from yt2zh.schemas import NativeTextMetrics
+    sample = {"phase":"generate", "prompt_tokens":20, "cached_tokens":8, "generated_tokens":3}
+    done = {"id":"rid", "ok":True, "response":{"model":"test"}}
+    def receive(data, progress):
+        r, w = os.pipe()
+        with os.fdopen(r, "rb", buffering=0) as reader, os.fdopen(w, "wb", buffering=0) as writer:
+            writer.write(data)
+            writer.close()
+            return managed_text._read_message(reader, time.monotonic()+1, lambda:None, request_id="rid", on_progress=progress)
+    def frame(data):
+        return (json.dumps(data)+"\n").encode()
+    notes=[]
+    def report(data):
+        notes.append(NativeTextMetrics.model_validate(data).model_dump(exclude_none=True))
+    assert receive(frame({"id":"rid","progress":sample}) + frame(done), report) == done
+    assert notes == [sample]
+    with pytest.raises(ValueError):
+        receive(frame({"id":"wrong","progress":sample})+frame(done), report)
+    with pytest.raises(ValidationError):
+        receive(frame({"id":"rid","progress":dict(sample, text="must stay private")}), report)
+    assert notes == [sample]
+
+
+def test_native_rewrite_route_reuses_verified_translator_and_survives_resume(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from yt2zh import native_rewrite_route
+    from yt2zh.backends.factory import build_backends
+    from yt2zh.schemas import JobOptions
+
+    config = local_service_config()
+    external = JobOptions(services=config)
+    assert runtime.compact_rewrite_admission(external, 28.7) is None
+    for role in ("translate", "rewrite"):
+        config = native_text_config(config, role, installed(tmp_path, role))
+    options = JobOptions(services=config)
+    monkeypatch.setattr(runtime, "_spec_estimate", lambda owner, *args:
+                        {"native_translate": 6., "native_rewrite": 28.7}.get(owner, 3.))
+    assert runtime.preflight(options)["stage_footprints_gb"]["align"] == 6.
+    assert runtime.preflight(options)["preferred_alignment_gb"] == 28.7
+    journal = RequestJournal(tmp_path)
+    original = build_backends(options)
+    original.translator.client.set_request_observer(journal)
+    (tmp_path / "04_translation.json").write_text('{"_review":{"number":2}}')
+    memory = [19.]
+    scheduler = runtime.ResourceScheduler(memory_provider=lambda: runtime.MemorySnapshot(64, memory[0], "test"))
+    def reserve(gb, models, bindings, **kwargs):
+        return scheduler.acquire(job_id="test", resource="inference", is_canceled=lambda: False,
+                                 memory_gb=gb, models=models, model_bindings=bindings, **kwargs)
+    events = []
+    for available in (19., 43.):
+        memory[0] = available
+        ctx = SimpleNamespace(job_dir=tmp_path, options=options, backends=original, emit=events.append)
+        with native_rewrite_route.acquire(ctx, reserve, 28.7, ["preferred"], []):
+            assert scheduler.snapshot()["memory"]["reserved_active_gb"] == 6.
+            actual = ctx.backends.rewriter
+            assert actual is not original.rewriter and actual.compact_reviewed_text
+            assert actual.client.role == "translate" and actual.client.request_role == "rewrite"
+            assert actual.client.request_config_hash == config.role_fingerprint("translate")
+            assert actual.client.request_observer is journal and original.translator.client.request_role == "translate"
+        assert "6.0 GiB" in events[-1]["message"]
+    record = json.loads((tmp_path / "06_rewrite_route.json").read_text())
+    assert record["role"] == "translate" and len(record["generation"]) == 64
+    (tmp_path / "06_rewrite_route.json").write_text('{"role":"bad"}')
+    with pytest.raises(Exception, match="模型记录无效"):
+        native_rewrite_route.acquire(ctx, reserve, 28.7, [], [])
+
+
+def test_compact_duration_prompt_preserves_open_cause_cost_and_context_terms():
+    from types import SimpleNamespace
+    from yt2zh.backends.omlx_translate import OmlxTranslate
+
+    rewriter = OmlxTranslate(model="index-translate-9b", rewrite_model="index-translate-9b",
+                            client=SimpleNamespace(provider="managed_mlx_text", role="translate"))
+    seen = []
+    def generate(*messages, **kwargs):
+        seen.append(messages[-1])
+        return "现在无法部署"
+    rewriter._chat = generate
+    result = rewriter.rewrite_for_duration("We can't deploy it because they are.", "现在无法部署，因为他们", 12, {})
+    assert str(result) == "现在无法部署，因为他们……" and result.audit.raw_text == "现在无法部署"
+    assert "because they are" not in seen[-1] and "因为他们" not in seen[-1]
+    rewriter._chat = lambda *args, **kwargs: "可以更频繁运行"
+    with pytest.raises(OmlxError, match="成本限定"):
+        rewriter.rewrite_for_duration("It is now affordable to run more often.", "现在成本允许更频繁运行", 10, {})
+    rewriter._chat = lambda *args, **kwargs: "浪费代币"
+    with pytest.raises(OmlxError, match="本句术语"):
+        rewriter.rewrite_for_duration("It wastes tokens.", "这会浪费词元", 6, {"duration_senses":["model_tokens"]})
+    rewriter._chat = lambda *args, **kwargs: "Foreign answer"
+    with pytest.raises(OmlxError, match="中文句子"):
+        rewriter.rewrite_for_duration("They left because it is.", "他们走了，因为这", 12, {})

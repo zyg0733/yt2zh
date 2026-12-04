@@ -354,6 +354,25 @@ class LogEvent(BaseModel):
     message: str
 
 
+class NativeTextMetrics(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    phase: Literal["loading", "prefill", "generate", "complete", "stopped"]
+    prompt_tokens: int | None = Field(default=None, ge=0)
+    processed_tokens: int | None = Field(default=None, ge=0)
+    cached_tokens: int | None = Field(default=None, ge=0)
+    generated_tokens: int | None = Field(default=None, ge=0)
+    tokens_per_second: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class InferenceEvent(BaseModel):
+    type: Literal["inference"] = "inference"
+    stage: StageName
+    role: Literal["translate", "rewrite"]
+    model: Literal["index-translate-9b", "index-homura-9b"]
+    request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    activity: NativeTextMetrics
+
+
 class JobOutputs(BaseModel):
     video: Optional[str] = None
     audio: Optional[str] = None
@@ -397,7 +416,7 @@ class EngineEvent(BaseModel):
     message: str = ""
 
 
-SSEEvent = Union[StageEvent, ProgressEvent, LogEvent, JobEvent, QueueEvent, HeartbeatEvent]
+SSEEvent = Union[StageEvent, ProgressEvent, LogEvent, JobEvent, QueueEvent, HeartbeatEvent, InferenceEvent]
 
 # 契约 v3：任务事件流新增 queue，供 Runtime 排队状态实时可观测。
 SSE_EVENT_TYPES: dict[str, type[BaseModel]] = {
@@ -407,6 +426,7 @@ SSE_EVENT_TYPES: dict[str, type[BaseModel]] = {
     "job": JobEvent,
     "queue": QueueEvent,
     "heartbeat": HeartbeatEvent,
+    "inference": InferenceEvent,
 }
 
 # 契约 v2 §4：引擎事件流（/engine/events）新增 "engine" 终态事件，

@@ -66,6 +66,25 @@ def receipts(ctx):
     return sorted((ctx.job_dir / cache.DIRECTORY).glob("window_*.json"))
 
 
+def test_compact_source_and_reviewed_inputs_cannot_share_a_window_decision(ctx_factory, monkeypatch):
+    ctx, calls = fixture(ctx_factory, monkeypatch, two=False)
+    rewriter = ctx.backends.rewriter
+    rewriter.client = SimpleNamespace(provider="managed_mlx_text", role="translate")
+    run(ctx)
+    source_receipt, = receipts(ctx)
+    generation = json.loads(source_receipt.read_text())["identity"]["rewrite_generation"]
+    assert "compact_translator" in generation and "input_mode" not in generation
+    reset(ctx)
+    rewriter.compact_reviewed_text = True
+    run(ctx)
+    assert len(calls["rewrite"]) == 2 and len(receipts(ctx)) == 2
+    reviewed_receipt, = set(receipts(ctx)) - {source_receipt}
+    reviewed_generation = json.loads(reviewed_receipt.read_text())["identity"]["rewrite_generation"]
+    assert reviewed_generation == dict(generation, input_mode="saved_translation")
+    reset(ctx)
+    assert run(ctx)["_window_timing"]["rewrite_cache"]["hits"] == 1 and len(calls["rewrite"]) == 2
+
+
 def test_two_overflows_reuse_after_unrelated_cue_edit_and_only_changed_group_rewrites(ctx_factory, monkeypatch):
     ctx, calls = fixture(ctx_factory, monkeypatch)
     first = run(ctx)

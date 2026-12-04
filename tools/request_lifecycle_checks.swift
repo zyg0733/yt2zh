@@ -1543,6 +1543,21 @@ struct VMRegression {
         try check(vm.completedGroupCount == 0 && vm.status.state == .running,
                   "Transfer progress prematurely completed the stage")
     }
+    @MainActor static func testInferenceActivityTracksRequestWithoutChangingStageProgress() async throws {
+        let message = #"{"type":"inference","stage":"align","model":"index-translate-9b","role":"rewrite","request_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","activity":{"phase":"generate","prompt_tokens":256,"cached_tokens":32,"generated_tokens":6,"tokens_per_second":55.5}}"#
+        let event = try JSONDecoder().decode(JobEvent.self, from: Data(message.utf8))
+        let vm = progressVM(.align, stages: ["align": .running], events: [event])
+        defer { vm.stopStreaming() }
+        try await waitUntil { vm.inferenceActivity?.activity.generatedTokens == 6 }
+        try check(vm.inferenceActivity?.model == "index-translate-9b" && vm.inferenceActivity?.role == "rewrite"
+                  && vm.inferenceActivity?.activity.cachedTokens == 32 && vm.inferenceActivity?.activity.tokensPerSecond == 55.5,
+                  "Missing actual inference model, counters or operation")
+        try check(vm.progress[.align] == nil, "Token generation overrode the job's stage progress")
+        var next = vm.status
+        next.currentStage = .mux
+        vm.reconcile(next)
+        try check(vm.inferenceActivity == nil, "Stale inference sample survived a stage change")
+    }
     @MainActor static func testDownloadedSourcePreviewIsUpdatedFromEvent() async throws {
         let message = #"{"type":"stage","stage":"download","status":"done","source_preview":{"title":"A talk","duration_seconds":3661.2}}"#
         let event = try JSONDecoder().decode(JobEvent.self, from: Data(message.utf8))
@@ -3108,6 +3123,7 @@ struct VMRegression {
         try await testDownloadedSourcePreviewIsUpdatedFromEvent()
         try await testExplicitSourcePreviewRejectsPreviousConnection()
         try await testMeasuredDownloadDoesNotCompleteStage()
+        try await testInferenceActivityTracksRequestWithoutChangingStageProgress()
         try await testPostprocessingReplacesCompletedTrackProgress()
         try await testGroupedProgressRetainsCompletedMember()
         try testReconciledFailureAppearsOnceInExportedLogs()
@@ -3229,7 +3245,7 @@ struct VMRegression {
         try await testStorageRegistrationPendingNeedsAnotherExplicitAction()
         try await testStorageBusyRejectionRequiresRefreshAndAnotherExplicitAction()
         try await testStorageClosedRestoreCannotInstallLateReceipt()
-        print("PASS_VM_REQUEST_LIFECYCLE cases=144; isolated drafts retained at \(root.path)")
+        print("PASS_VM_REQUEST_LIFECYCLE cases=145; isolated drafts retained at \(root.path)")
     }
 }
 

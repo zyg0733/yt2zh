@@ -27,6 +27,11 @@ _BLOCKED = frozenset({"sent", "unknown", "received", "completed"})
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _INFERENCE_STAGES = ("transcribe", "translate", "synthesize", "align", "mux")
 _scope: ContextVar[tuple[str, str]] = ContextVar("yt2zh_request_scope", default=("transcribe", "default"))
+_activity_sink = ContextVar("yt2zh_request_activity_sink", default=None)
+
+
+def inference_activity_sink():
+    return _activity_sink.get()
 
 
 def digest(value) -> str:
@@ -95,10 +100,12 @@ def request_scope(ctx, operation: str, stage: str | None = None):
     """Give repeated text in distinct segments distinct durable operations."""
     current_stage = stage or getattr(ctx, "request_stage", "transcribe")
     token = _scope.set((current_stage, operation))
+    activity = _activity_sink.set((current_stage, ctx.emit) if callable(getattr(ctx, "emit", None)) else None)
     try:
         yield
     finally:
         _scope.reset(token)
+        _activity_sink.reset(activity)
 
 
 class RequestJournal:

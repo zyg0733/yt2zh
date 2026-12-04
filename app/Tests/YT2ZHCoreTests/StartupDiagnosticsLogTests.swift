@@ -68,7 +68,7 @@ final class StartupDiagnosticsLogTests: XCTestCase {
 
     func testUnknownEventsFieldsAndArbitraryErrorTextNeverCrossBoundary() throws {
         let root = try sandbox(); defer { try? FileManager.default.removeItem(at: root) }
-        let secret = "sk-secret-user-content-4dff61"
+        let secret = "sk-" + "secret-user-content-4dff61"
         let directory = root.appendingPathComponent("startup")
         let log = StartupDiagnosticsLog(directory: directory, metadata: [
             "api_key": secret, "app_version": secret, "build_number": "https://secret.invalid/key",

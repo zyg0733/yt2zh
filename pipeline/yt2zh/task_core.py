@@ -232,6 +232,8 @@ class TaskManager:
         ]
         if progress := runner.latest_progress_event():
             events.append(progress)
+        if inference := runner.latest_progress_event(inference=True):
+            events.append(inference)
         if status.runtime_wait is not None:
             queue_event = {
                 "type": "queue",

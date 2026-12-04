@@ -16,7 +16,8 @@ from yt2zh.request_state import propagate_unknown, request_scope
 from yt2zh.schemas import Segment, StageResult, TranslationArtifact
 from yt2zh.context_coverage import requires_layered_context, verified_context_coverage
 from yt2zh.layered_context import ContextObjects, LocalContext, summarize
-from yt2zh.translation_glossary import apply_manual_glossary, for_batch
+from yt2zh.translation_glossary import apply_manual_glossary, for_batch, source_key
+from yt2zh.contextual_terminology import canonical_spelling, conflicts, cue_senses
 
 BATCH_SIZE = 10
 CONTEXT = 2
@@ -56,6 +57,24 @@ def _context_terms(terms: dict, segments: list[Segment], lo: int, hi: int,
     }
     if local is not None:
         ctx["context"]["local_summaries"] = local.for_batch(lo, hi)
+    fixed = ctx.get("manual_terms", ctx.get("terms", []) if ctx.get("glossary_origin") == "manual" else [])
+    topic = [entry["en"] for entry in terms.get("terms", [])
+             if isinstance(entry, dict) and isinstance(entry.get("en"), str)]
+    senses = {}
+    local_terms = {}
+    fixed_keys = {source_key(term["en"]) for term in fixed}
+    for index in range(lo, hi):
+        neighbors = segments[max(0, index - CONTEXT):index] + segments[index + 1:index + 1 + CONTEXT]
+        cue = segments[index]
+        advice = cue_senses(cue.text, [row.text for row in neighbors], fixed, topic)
+        if advice:
+            senses[str(cue.id)] = advice
+        elif local is not None and (candidates := local.terms_for_cue(index, cue.text, fixed_keys)):
+            local_terms[str(cue.id)] = candidates
+    if senses:
+        ctx["cue_senses"] = senses
+    if local_terms:
+        ctx["cue_term_candidates"] = local_terms
     return ctx
 
 
@@ -136,10 +155,17 @@ def translate_segments(
                         f"第 {seg.id} 句翻译失败：{e2}",
                         "translate",
                     ) from e2
+        # Apply casing/spacing to machine output after the immutable response
+        # cache has recorded it. User-edited subtitles never take this path.
+        scoped = batch_terms.get("cue_senses", {})
+        for draft in result:
+            draft.text_zh = canonical_spelling(scoped.get(str(draft.id), []), draft.text_zh)
         if responses is not None:
             for position, (source, draft) in enumerate(zip(batch, result, strict=True), start=lo):
                 fixed_terms = terms.get('manual_terms', terms.get('terms', []) if terms.get('glossary_origin') == 'manual' else [])
                 differences = fidelity_issues(source.text, draft.text_zh or '', fixed_terms)
+                senses = scoped.get(str(source.id), [])
+                differences.extend(conflicts(senses, draft.text_zh or ""))
                 if not differences:
                     continue
                 single_terms = _context_terms(terms, segments, position, position + 1, local)
@@ -152,8 +178,11 @@ def translate_segments(
                 except Exception as error:
                     propagate_unknown(error, 'translate')
                     raise
-                accepted = not fidelity_issues(source.text, corrected[0].text_zh or '', fixed_terms)
+                corrected_zh = canonical_spelling(senses, corrected[0].text_zh or '')
+                accepted = not (fidelity_issues(source.text, corrected_zh, fixed_terms)
+                                or conflicts(senses, corrected_zh))
                 if accepted:
+                    corrected[0].text_zh = corrected_zh
                     result[position - lo] = corrected[0]
                 ctx.emit({'type': 'log', 'level': 'info' if accepted else 'warn',
                           'message': f'第{source.id}句初译差异：' + '；'.join(differences) +

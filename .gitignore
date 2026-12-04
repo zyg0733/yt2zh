@@ -11,6 +11,24 @@ native_evidence/
 *.pem
 *.p12
 *.mobileprovision
+*.key
+*.pfx
+*.mp4
+*.mov
+*.wav
+*.m4a
+*.srt
+!docs/examples/first-subtitles.srt
+*.xcresult
+/docs/r7/
+/docs/iterations/
+/docs/research/
+/research/
+/reports/
+REPORT*.md
+/AGENTS.md
+/CURRENT_STATE.md
+/TODO.md
 
 # Developer dependencies and generated products
 .venv/

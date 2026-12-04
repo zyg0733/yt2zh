@@ -337,6 +337,7 @@ class ServiceConfig(BaseModel):
             value["managed_execution_contract"] = {"worker": "yt2zh_text_v1", "mlx": "0.32.2", "mlx_lm": "0.32.2"}
             if role == "translate":
                 value["managed_execution_contract"]["context_protocol"] = MANAGED_TEXT_CONTEXT_VERSION
+            value["managed_execution_contract"]["prefill_checkpoint"] = 2
         return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def upload_summary(self, *, clone_voice=True, realign_subtitles=False, forced_alignment=None) -> list[dict]:

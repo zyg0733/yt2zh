@@ -173,6 +173,28 @@ def test_corrupt_cache_stops_before_resubmitting(recorded):
     assert len(backend.leaves) == previous
 
 
+def test_conflicting_leaf_terms_apply_only_to_their_own_cue(recorded, monkeypatch):
+    ctx, backend = recorded
+    rows = source_rows()
+    rows[0].text = "A crane lifts a beam. " + rows[0].text
+    rows[-1].text = "A crane nested here. " + rows[-1].text
+    request = backend.summarize_context_chunk
+
+    def leaf(text):
+        result = request(text)
+        if "crane" in text:
+            result["terms"] = [{"en": "crane", "zh": "起重机" if "beam" in text else "鹤"}]
+        return result
+
+    monkeypatch.setattr(backend, "summarize_context_chunk", leaf)
+    terms, local = summarize(ctx, rows, ContextObjects(ctx), lambda: None)
+    assert not terms["terms"]
+    scoped = translate._context_terms(terms, rows, 0, len(rows), local)["cue_term_candidates"]
+    assert scoped == {"1": [{"en": "crane", "zh": "起重机"}], "10": [{"en": "crane", "zh": "鹤"}]}
+    manual = dict(terms, manual_terms=[{"en": "crane", "zh": "自定名称"}])
+    assert "cue_term_candidates" not in translate._context_terms(manual, rows, 0, len(rows), local)
+
+
 def test_provider_stage_uses_last_chunk_and_passes_full_and_local_context(ctx_factory):
     class Chat:
         provider = "lmstudio"

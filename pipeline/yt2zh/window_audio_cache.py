@@ -87,6 +87,11 @@ def identity(ctx, prepared, group, clips, first, last, sr, context):
     rewriter = ctx.backends.rewriter
     actual = {name: getattr(rewriter, name, None) for name in
               ("model", "rewrite_model", "max_tokens", "temperature", "parameters", "language", "supports_duration_rewrite")}
+    client = getattr(rewriter, "client", None)
+    if getattr(client, "role", None) == "translate" and getattr(client, "provider", None) == "managed_mlx_text":
+        actual["compact_translator"] = ctx.options.services.role_fingerprint("translate")
+        if getattr(rewriter, "compact_reviewed_text", False):
+            actual["input_mode"] = "saved_translation"
     return json.loads(json.dumps({"schema": SCHEMA, "rule": ALIGNMENT_PROCESSING_VERSION,
         "source_audio_sha256": file_digest(prepared.source if hasattr(prepared, "source")
                                                else ctx.job_dir / "01_source.wav"),

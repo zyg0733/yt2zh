@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec "${BUILD_PYTHON:-python3}" tools/export_public_source.py --check-index

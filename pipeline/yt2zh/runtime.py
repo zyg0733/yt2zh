@@ -239,6 +239,17 @@ def stage_admission(stage: str, options: JobOptions, *, roles=None) -> tuple[flo
             list(dict.fromkeys(model for _, model, _ in specs)))
 
 
+def compact_rewrite_admission(options, preferred_gb):
+    """Only the job's already-bound native translator can serve as an alternative."""
+    config = options.services
+    if (options.output == "srt" or options.mock or options.backend_mode != "omlx"
+            or any(not config.roles.get(role) or config.profile(role).dialect != "managed_mlx_text"
+                   for role in ("rewrite", "translate"))):
+        return None
+    alternative = stage_admission("align", options, roles=("translate", "tts"))
+    return alternative if 0 < alternative[0] < preferred_gb else None
+
+
 def stage_model_bindings(stage: str, options: JobOptions, *, roles=None) -> list[dict]:
     bindings = []
     if options.mock or options.backend_mode == "mock" or os.environ.get("YT2ZH_MOCK") == "1": return bindings
@@ -264,6 +275,10 @@ class _Waiter:
     job_id: str
     priority: int = 0
     enqueued: float = 0.0
+
+
+class SmallerModelFits(Exception):
+    """The preferred reservation was never granted and no request was sent."""
 
 
 class ResourceLease:
@@ -333,7 +348,8 @@ class ResourceScheduler:
                 memory_gb: float = 0.0, models: Optional[list[str]] = None,
                 priority: str = "normal", model_bindings: Optional[list[dict]] = None,
                 before_memory_admission: Optional[Callable[[], None]] = None,
-                memory_preparation_needed: Optional[Callable[[], bool]] = None) -> ResourceLease:
+                memory_preparation_needed: Optional[Callable[[], bool]] = None,
+                alternative_memory_gb: float | None = None) -> ResourceLease:
         if resource not in self._queues:
             raise ValueError("unknown runtime resource")
         if priority not in ("low", "normal", "high"):
@@ -344,6 +360,8 @@ class ResourceScheduler:
             raise ValueError("dynamic preparation predicate requires its callback")
         if not math.isfinite(memory_gb) or memory_gb < 0:
             raise ValueError("memory_gb must be finite and nonnegative")
+        if alternative_memory_gb is not None and not (resource == "inference" and 0 < alternative_memory_gb < memory_gb):
+            raise ValueError("invalid alternative inference reservation")
         display_models = tuple(dict.fromkeys(models or ()))
         bindings = model_bindings if model_bindings is not None else [
             {"model": model, "provider": "omlx", "origin": "unknown", "estimated_gb": estimate_model_gb(model)}
@@ -426,6 +444,10 @@ class ResourceScheduler:
                         granted = True
                         self._cv.notify_all()
                         break
+                    if (alternative_memory_gb is not None and not needs_preparation and at_head and slot_ok
+                            and provider_ok and pressure_ok and headroom_ok
+                            and alternative_memory_gb <= admissible < memory_gb):
+                        raise SmallerModelFits
                     if not prepare:
                         position = 1 if reserved_slot else ordered.index(waiter) + 1
                         reason = RESOURCE_REASONS[resource]
@@ -636,6 +658,10 @@ def preflight(options: JobOptions, *, probe: bool = False) -> dict:
     required = required_models(options)
     mode = "mock" if options.mock or os.environ.get("YT2ZH_MOCK") == "1" else options.backend_mode
     stage_footprints = {stage: stage_admission(stage, options)[0] for stage in STAGE_RESOURCES}
+    preferred_align_gb = stage_footprints["align"]
+    compact = compact_rewrite_admission(options, preferred_align_gb)
+    if compact is not None:
+        stage_footprints["align"] = compact[0]
     active_bindings = _active_bindings(options)
     common = {"estimated_peak_gb": max(stage_footprints.values(), default=0),
               "model_footprints_gb": {model: _spec_estimate(owner, model, quant, options) for stage in STAGE_RESOURCES for owner, model, quant in _stage_model_specs(stage, options)},
@@ -646,6 +672,8 @@ def preflight(options: JobOptions, *, probe: bool = False) -> dict:
               "upload_summary": [row for row in options.services.upload_summary(clone_voice=options.clone_voice,
                   realign_subtitles=options.realign_subtitles, forced_alignment=options.forced_alignment)
                   if row["role"] in active_bindings]}
+    if compact is not None:
+        common["preferred_alignment_gb"] = preferred_align_gb
     if issue := option_issue(options):
         return {"ok": False, "backend_mode": mode, "required_models": required, "missing_models": [],
                 "inventory_complete": False, "error_code": issue[0], "message": issue[1], **common}

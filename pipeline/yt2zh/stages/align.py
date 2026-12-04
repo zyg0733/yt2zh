@@ -133,7 +133,27 @@ def load_duration_terms(job_dir: Path, segments: list[Segment]) -> dict:
         raise StageError("ALIGN_FAILED", "时长翻译缺少与当前合成一致的保存译文，需先重新合成", "align") from None
     terms = dict(translation.terms)
     terms.setdefault("summary", translation.summary)
+    from yt2zh.contextual_terminology import cue_senses, conflicts
+    fixed = terms.get("manual_terms", terms.get("terms", []) if terms.get("glossary_origin") == "manual" else [])
+    topic = [item["en"] for item in terms.get("terms", []) if isinstance(item, dict) and isinstance(item.get("en"), str)]
+    senses = {}
+    for index, segment in enumerate(segments):
+        neighbors = segments[max(0, index - 2):index] + segments[index + 1:index + 3]
+        advice = cue_senses(segment.text, [s.text for s in neighbors], fixed, topic)
+        if advice and not conflicts(advice, segment.text_zh or ""):
+            senses[str(segment.id)] = advice
+    terms.pop("duration_cue_senses", None)
+    if senses:
+        terms["duration_cue_senses"] = senses
     return terms
+
+
+def terms_for_shortening(terms, cue_id):
+    result = copy.deepcopy(terms or {})
+    result.pop("duration_senses", None)
+    if senses := result.pop("duration_cue_senses", {}).get(str(cue_id)):
+        result["duration_senses"] = senses
+    return result
 
 
 @dataclass
@@ -507,7 +527,7 @@ def align_segment(
             assert_no_uncommitted_alignment_operation(ctx.job_dir, operation)
             with request_scope(ctx, operation, "align"):
                 new_text = rewriter.rewrite_for_duration(
-                    seg.text, saved_text, budget, copy.deepcopy(terms or {}),
+                    seg.text, saved_text, budget, terms_for_shortening(terms, seg.id),
                 )
             if ctx.is_canceled(): raise JobCanceledError()
             if not isinstance(new_text, str) or not new_text.strip():

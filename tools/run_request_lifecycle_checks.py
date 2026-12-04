@@ -111,7 +111,7 @@ def run(output: Path, requested_modes: list[str] | None = None, *, full: bool = 
                    for path in sorted((ROOT / "app/yt2zh" / folder).glob("*.swift"))]
         harness = str(ROOT / "tools/request_lifecycle_checks.swift")
         modes = (
-            ("vm", 144, [str(ROOT / "app/yt2zh/ViewModels/JobViewModel.swift"),
+            ("vm", 145, [str(ROOT / "app/yt2zh/ViewModels/JobViewModel.swift"),
                         str(ROOT / "app/yt2zh/ViewModels/StorageLibraryModel.swift"),
                         str(ROOT / "app/yt2zh/ViewModels/ReviewWorkspaceModel.swift"),
                         str(ROOT / "app/yt2zh/ViewModels/SourceReviewWorkspaceModel.swift"),

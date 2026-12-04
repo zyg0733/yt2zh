@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from contextlib import redirect_stdout
 import json
 import math
@@ -14,6 +15,9 @@ import time
 PROTOCOL = "yt2zh_text_v1"
 MAX_LINE_BYTES = 2 * 1024 * 1024
 MAX_OUTPUT_TOKENS = 65_536
+MAX_PREFIX_TOKENS = 2048
+# Index 9B stores about 113 MiB of recurrent FP32 state and BF16 KV at 2048 tokens.
+MAX_PREFIX_BYTES = 128 * 1024**2
 
 
 def prefill_step_size(head_width: int, heads: int, prompt_tokens: int) -> int:
@@ -38,10 +42,14 @@ class TextWorkerError(ValueError):
 
 def validate_request(request, model_id):
     if (not isinstance(request, dict)
-            or set(request) - {"id", "model", "messages", "temperature", "max_tokens"}
+            or set(request) - {"id", "model", "messages", "temperature", "max_tokens", "progress", "cache_scope"}
             or request.get("model") != model_id):
         raise TextWorkerError("TEXT_REQUEST_INVALID", "请求与当前文本模型或支持的参数不符")
     request_id = request.get("id")
+    scope = request.get("cache_scope")
+    if (scope is not None and (not isinstance(scope, str) or not 1 <= len(scope) <= 64)
+            or type(request.get("progress", False)) is not bool):
+        raise TextWorkerError("TEXT_REQUEST_INVALID", "文本请求标识或进度选项无效")
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
         raise TextWorkerError("TEXT_REQUEST_INVALID", "缺少有效请求标识")
     messages = request.get("messages")
@@ -59,6 +67,38 @@ def validate_request(request, model_id):
     if (type(temperature) not in (float, int) or not 0 <= temperature <= 2
             or not math.isfinite(temperature)):
         raise TextWorkerError("TEXT_REQUEST_INVALID", "文本采样温度无效")
+
+
+class PromptPrefix:
+    """One in-memory prefill checkpoint for repeated inputs to one client.
+
+    Index uses recurrent layers alongside attention. Only restore their state
+    at an exact token boundary; an arbitrary truncated KV cache is invalid.
+    """
+
+    def __init__(self):
+        self.scope = None
+        self.previous = ()
+        self.checkpoint = None
+
+    def prepare(self, scope, prompt, step, new_cache):
+        # Only a full chunk from MLX-LM's native loop is interchangeable with
+        # that loop's own forward pass. Extra cuts change BF16 greedy decoding,
+        # even on a cold miss. Its final token is always a separate decode step.
+        sample = tuple(prompt[:step]) if scope and step <= MAX_PREFIX_TOKENS and len(prompt) > step else ()
+        if self.scope != scope or self.previous != sample:
+            self.scope, self.previous, self.checkpoint = scope, sample, None
+            return None, 0, False
+        if not sample:
+            return None, 0, False
+        if self.checkpoint is not None:
+            return copy.deepcopy(self.checkpoint), step, False
+        # A second matching input justifies taking one RAM-only checkpoint.
+        return new_cache(), 0, True
+
+    def capture(self, cache):
+        if sum(layer.nbytes for layer in cache) <= MAX_PREFIX_BYTES:
+            self.checkpoint = copy.deepcopy(cache)
 
 
 class LocalTextModel:
@@ -96,8 +136,13 @@ class LocalTextModel:
         self.model_id = model_id
         self.stream = stream_generate
         self.make_sampler = make_sampler
+        self.prefix = PromptPrefix()
 
-    def complete(self, request):
+    def _new_cache(self):
+        from mlx_lm.models.cache import make_prompt_cache
+        return make_prompt_cache(self.model)
+
+    def complete(self, request, report=None):
         from yt2zh.text_response import visible_completion
 
         validate_request(request, self.model_id)
@@ -108,24 +153,51 @@ class LocalTextModel:
             raise TextWorkerError("TEXT_CONTEXT_LIMIT", "输入和输出预算超过当前模型的上下文长度")
         suffix = self.tokenizer.decode(prompt[-32:], skip_special_tokens=False)
         opened_by_template = suffix.rstrip().endswith("<think>")
+        prompt_length = len(prompt)
+        next_report = 0.0
+        previous_phase = None
+        def progress(phase, **metrics):
+            nonlocal next_report, previous_phase
+            if report is None:
+                return
+            now = time.monotonic()
+            if phase != previous_phase or now >= next_report:
+                report(dict(phase=phase, prompt_tokens=prompt_length, **metrics))
+                previous_phase, next_report = phase, now + .4
+
+        progress("prefill", processed_tokens=0, cached_tokens=0)
+        scope = request.get("cache_scope")
+        step = prefill_step_size(self.head_width, self.attention_heads, prompt_length)
+        cache, reused, capture = self.prefix.prepare(scope, prompt, step, self._new_cache)
+        def on_prefill(done, total):
+            if capture and done == step:
+                self.prefix.capture(cache)
+            progress("prefill", processed_tokens=reused + done, cached_tokens=reused)
         pieces = []
         last = None
-        for last in self.stream(self.model, self.tokenizer, prompt=prompt,
-                                prefill_step_size=prefill_step_size(self.head_width, self.attention_heads, len(prompt)),
+        for last in self.stream(self.model, self.tokenizer, prompt=prompt[reused:],
+                                prompt_cache=cache, prompt_progress_callback=on_prefill,
+                                prefill_step_size=step,
                                 max_tokens=request["max_tokens"],
                                 sampler=self.make_sampler(temp=request["temperature"])):
             pieces.append(last.text)
+            if report is not None:
+                speed = last.generation_tps
+                progress("generate", generated_tokens=last.generation_tokens, cached_tokens=reused,
+                         **({"tokens_per_second": round(speed, 1)} if last.generation_tokens > 1 and math.isfinite(speed) and speed >= 0 else {}))
         if last is None or last.finish_reason not in ("stop", "length"):
             raise TextWorkerError("TEXT_GENERATION_FAILED", "模型没有返回明确的停止状态")
         text = visible_completion("".join(pieces), opened_by_template=opened_by_template)
         if not text.strip():
             raise TextWorkerError("TEXT_GENERATION_FAILED", "模型未生成可用正文")
+        if report is not None:
+            progress("complete", cached_tokens=reused, generated_tokens=last.generation_tokens)
         return {
             "object": "chat.completion", "model": self.model_id,
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                          "finish_reason": last.finish_reason}],
-            "usage": {"prompt_tokens": last.prompt_tokens, "completion_tokens": last.generation_tokens,
-                      "total_tokens": last.prompt_tokens + last.generation_tokens},
+            "usage": {"prompt_tokens": prompt_length, "completion_tokens": last.generation_tokens,
+                      "total_tokens": prompt_length + last.generation_tokens},
         }
 
 
@@ -148,7 +220,9 @@ def process_requests(model, input_stream, output):
             request = json.loads(raw)
             if isinstance(request, dict) and isinstance(request.get("id"), str) and len(request["id"]) <= 128:
                 request_id = request["id"]
-            response = model.complete(request)
+            def report(metrics):
+                write_frame(output, {"id": request_id, "progress": metrics})
+            response = model.complete(request, report=report) if isinstance(request, dict) and request.get("progress") is True else model.complete(request)
         except (UnicodeError, json.JSONDecodeError, RecursionError):
             code, detail = "TEXT_REQUEST_INVALID", "请求 JSON 无效"
         except TextWorkerError as exc:

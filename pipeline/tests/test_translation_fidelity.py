@@ -12,6 +12,7 @@ from yt2zh.layered_context import ContextObjects
 from yt2zh.request_state import RequestReplayBlocked
 from yt2zh.schemas import Segment
 from yt2zh.stages.translate import translate_segments
+from yt2zh.stages.translate import _context_terms
 from yt2zh.translation_fidelity import fidelity_issues, saved_content_phrases, source_content_mappings
 from yt2zh.duration_prompt import build_duration_prompt
 from yt2zh.backends.base import AuditedDurationText
@@ -180,6 +181,58 @@ def test_unknown_primary_correction_never_replays_initial_or_correction(task):
         translate_segments(ctx, source, {'terms': []}, 20)
     assert len(client.requests) == 2
     assert [r['state'] for r in runner.requests._data['attempts']] == ['completed', 'unknown']
+
+
+def test_conflicting_token_senses_in_one_batch_and_nontechnical_abstention():
+    from yt2zh.contextual_terminology import cue_senses
+    sentences = ["The language model counts input tokens.", "The blockchain mints tokens.",
+                 "Rotate the bearer token.", "Pay the subway fare with a token."]
+    cues = [Segment(id=i+1, start=i, end=i+1, text=text) for i, text in enumerate(sentences)]
+    terms = _context_terms({"terms": []}, cues, 0, len(cues))
+    assert terms["cue_senses"] == {"1": ["model_tokens"], "2": ["currency_tokens"], "3": ["access_tokens"]}
+    assert not cue_senses("Tokens pay for the arcade.", [sentences[0]], [], ["language model"])
+    assert not cue_senses("Pour the slop into the pig trough.", ["This is software."], [], ["code"])
+    assert not cue_senses("Compare the blockchain token with this LLM token.", [], [], [])
+    assert not cue_senses("I found a token.", [sentences[0], sentences[1]], [], [])
+
+
+def test_model_sense_never_overrides_explicit_plural_or_multiword_terminology():
+    cues = [Segment(id=8, start=0, end=1, text="We used model tokens for inference.")]
+    for en in ("token", "tokens", "model tokens"):
+        term = {"en": en, "zh": "自定单位"}
+        terms = _context_terms({"terms": [], "manual_terms": [term]}, cues, 0, 1)
+        assert terms["manual_terms"] == [term]
+        assert "cue_senses" not in terms
+
+
+def test_local_contextual_terminology_reaches_one_independent_durable_correction(task):
+    _, client, ctx, _ = primary_context(task, ["1. 使用语言模型。\n2. 代币快用光了。", "词元快用光了。"])
+    cues = [Segment(id=11, start=0, end=1, text="We use a language model."),
+            Segment(id=19, start=1, end=2, text="We are running out of tokens.")]
+    terms = {"summary": "这里的摘要不会给纠正请求。", "terms": []}
+    results = translate_segments(ctx, cues, terms, 20)
+    assert [s.text_zh for s in results] == ["使用语言模型。", "词元快用光了。"]
+    initial, corrective = [request[1][0]["content"] for request in client.requests]
+    assert "2: token(s)" in initial and "1: token(s)" in corrective
+    assert terms["summary"] not in corrective
+    assert translate_segments(ctx, cues, terms, 20) == results
+    assert len(client.requests) == 2
+
+
+def test_contextual_api_spelling_preserves_raw_response_and_manual_precedence(task):
+    from yt2zh.contextual_terminology import canonical_spelling
+    runner, client, ctx, _ = primary_context(task, ["卸载时清理use effect和useEffectHelper。"])
+    cues = [Segment(id=1, start=0, end=1, text="Clean up use effect on unmount in React.")]
+    result = translate_segments(ctx, cues, {"terms": []}, 20)
+    assert result[0].text_zh == "卸载时清理useEffect和useEffectHelper。"
+    records = [json.loads(p.read_bytes()) for p in (runner.job_dir / DIRECTORY).glob("*.json")]
+    assert [r["output"][0]["text_zh"] for r in records] == ["卸载时清理use effect和useEffectHelper。"]
+    assert translate_segments(ctx, cues, {"terms": []}, 20) == result and len(client.requests) == 1
+    fixed = {"en": "use effect", "zh": "自订名称"}
+    manual = _context_terms({"terms": [fixed], "glossary_origin": "manual"}, cues, 0, 1)
+    assert not manual.get("cue_senses")
+    assert canonical_spelling([], "use effect") == "use effect"
+    assert canonical_spelling(["react_effect"], "使用副作用。") == "使用副作用。"
 
 
 def test_unusable_known_primary_correction_is_not_repeated_or_marked_semantically_approved(task):

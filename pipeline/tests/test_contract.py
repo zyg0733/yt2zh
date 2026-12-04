@@ -192,7 +192,7 @@ def test_sse_event_examples_parse(payload):
 
 def test_sse_event_type_enum_v3():
     """契约 v3：新增 queue，用于 Runtime 排队可观测性。"""
-    assert set(SSE_EVENT_TYPES) == {"stage", "progress", "log", "job", "queue", "heartbeat"}
+    assert set(SSE_EVENT_TYPES) == {"stage", "progress", "log", "job", "queue", "heartbeat", "inference"}
     assert StageEvent(stage="mux", status="done").type == "stage"
     assert ProgressEvent(stage="align", done=1, total=2).type == "progress"
     assert LogEvent(level="warn", message="m").type == "log"

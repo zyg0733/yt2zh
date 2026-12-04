@@ -192,8 +192,15 @@ def test_sse_reconnect_replays_latest_progress_without_mutating_job_or_leaking_o
     runner.emit({"type": "progress", "stage": "download", "done": 100, "total": 100})
     assert runner.latest_progress_event() is None
     runner.emit({"type": "progress", "stage": "transcribe", "done": 1, "total": 4})
+    runner.status.current_stage = "translate"
+    runner.status.stages["translate"] = "running"
+    sample = {"type":"inference", "role":"translate", "model":"index-translate-9b",
+              "request_id":"1"*32, "stage":"translate", "activity":{"phase":"prefill", "prompt_tokens":120}}
+    runner.emit(sample)
+    assert client.app_state.manager.snapshot_events(runner.job_id)[-1] == sample
     runner.status.state = "canceled"
     assert runner.latest_progress_event() is None
+    assert runner.latest_progress_event(inference=True) is None
     assert client.app_state.manager.snapshot_events(runner.job_id) == [{"type": "job", "state": "canceled", "outputs": None}]
     assert runner.status_path.read_bytes() == before
 

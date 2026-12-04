@@ -215,3 +215,28 @@ def test_no_native_pool_predicate_preserves_parallel_http_slots():
         before_memory_admission=lambda:called.append(1),memory_preparation_needed=lambda:False)
     try:assert current.snapshot()['resources']['inference']['active']==2 and not called
     finally:first.release();second.release()
+
+
+def test_smaller_reservation_waits_for_owned_cleanup_and_never_claims_large_model():
+    from yt2zh.runtime import SmallerModelFits
+
+    available = [6.]
+    current = scheduler(lambda: MemorySnapshot(16, available[0], "test"))
+    prepared = []
+    def release_worker():
+        prepared.append(True)
+        available[0] = 11.  # 7 available after the 4 GiB reserve.
+    with pytest.raises(SmallerModelFits):
+        current.acquire(job_id="align", resource="inference", is_canceled=lambda: False,
+                        memory_gb=8., alternative_memory_gb=6., model_bindings=[binding()],
+                        before_memory_admission=release_worker)
+    assert prepared == [True] and current._provider_active == {}
+    assert current.snapshot()["residency"]["recent_models"] == []
+    assert current.snapshot()["memory"]["reserved_active_gb"] == 0.
+    with current.acquire(job_id="align", resource="inference", is_canceled=lambda: False,
+                         memory_gb=6., model_bindings=[binding()]):
+        assert current.snapshot()["memory"]["reserved_active_gb"] == 6.
+    available[0] = 14.
+    with current.acquire(job_id="align", resource="inference", is_canceled=lambda: False,
+                         memory_gb=8., alternative_memory_gb=6.):
+        assert current.snapshot()["memory"]["reserved_active_gb"] == 8.

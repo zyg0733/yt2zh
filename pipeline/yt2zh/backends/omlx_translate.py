@@ -169,6 +169,34 @@ def _terms_lines(terms: dict, service_name: str = "oMLX") -> str:
     return "\n".join(f"- {term['en']} -> {term['zh']}" for term in glossary)
 
 
+def _context_structure_error(data, limit: int, empty_terms: bool) -> str | None:
+    """Describe only structure and counts, including for malformed private content."""
+    if not isinstance(data, dict):
+        return "顶层应为对象"
+    if set(data) != {"summary", "terms"}:
+        return f"顶层字段集合不符（实际 {len(data)} 项）"
+    summary = data["summary"]
+    if not isinstance(summary, str) or not summary.strip():
+        return "摘要应为非空文本"
+    if len(summary) > 2048:
+        return f"摘要长度超限（{len(summary)}/2048）"
+    candidates = data["terms"]
+    if not isinstance(candidates, list):
+        return "候选集合应为数组"
+    maximum = 0 if empty_terms else limit
+    if len(candidates) > maximum:
+        return f"候选数量超限（{len(candidates)}/{maximum}）"
+    for index, candidate in enumerate(candidates, start=1):
+        if not isinstance(candidate, dict) or set(candidate) != {"en", "zh"}:
+            return f"第 {index} 个候选的对象结构不符"
+        for text in candidate.values():
+            if not isinstance(text, str) or not text.strip():
+                return f"第 {index} 个候选需要两项非空文本"
+            if len(text) > 256:
+                return f"第 {index} 个候选的文本长度超限（{len(text)}/256）"
+    return None
+
+
 _PLURAL_ACRONYM = re.compile(r'[A-Z]{2,}s\Z')
 
 
@@ -441,16 +469,9 @@ class OmlxTranslate:
         # Some native checkpoints overproduce optional suggestions even after
         # a normal stop. Validate every one before deciding which 20 to use.
         max_candidates = NATIVE_GLOSSARY_CANDIDATES if native_context and not merge else 20
-        if (not isinstance(data, dict) or set(data) != {"summary", "terms"}
-                or not isinstance(data.get("summary"), str) or not data["summary"].strip()
-                or len(data["summary"]) > 2048
-                or not isinstance(data.get("terms"), list) or len(data["terms"]) > max_candidates
-                or (native_context and merge and data["terms"])
-                or any(not isinstance(term, dict) or not isinstance(term.get("en"), str)
-                       or not isinstance(term.get("zh"), str) or set(term) != {"en", "zh"}
-                       or not term["en"].strip() or not term["zh"].strip()
-                       or len(term["en"]) > 256 or len(term["zh"]) > 256 for term in data["terms"])):
-            raise OmlxError(f"{self.service_name} 摘要与术语响应结构无效", execution_state="invalid_response")
+        invalid = _context_structure_error(data, max_candidates, empty_terms=native_context and merge)
+        if invalid:
+            raise OmlxError(f"{self.service_name} 摘要与术语响应结构无效：{invalid}", execution_state="invalid_response")
         data["summary"] = data["summary"].strip()
         return data
 
@@ -493,6 +514,17 @@ class OmlxTranslate:
         system += "\n逐句限定（只核对对应编号）：\n" + "\n".join(
             f"{i}: {rules}" for i, segment in enumerate(segments, 1)
             if (rules := fidelity_prompt_lines(segment.text, explicit)))
+        from yt2zh.contextual_terminology import SENSES
+        sense_lines = [
+            f"{number}: {SENSES[key].instruction}"
+            for number, cue in enumerate(segments, 1)
+            for key in terms.get("cue_senses", {}).get(str(cue.id), [])
+        ]
+        for number, cue in enumerate(segments, 1):
+            for term in terms.get("cue_term_candidates", {}).get(str(cue.id), []):
+                sense_lines.append(f"{number}: 本段自动提取的候选 {term['en']} → {term['zh']}，结合原句核对。")
+        if sense_lines:
+            system += "\n按原文语境辨义（仅用于对应编号，优先于自动术语候选）：\n" + "\n".join(sense_lines)
         if "index-translate" in self.model.casefold():
             # Use the upstream constrained-translation slots in one user message.
             # Source subtitles and reference context have distinct boundaries.
@@ -535,7 +567,7 @@ class OmlxTranslate:
         The orchestration saves the original draft first and binds this call to
         that response. It never retries a transport failure or an unknown POST.
         """
-        isolated = dict(terms, summary='', context={})
+        isolated = dict(terms, summary='', context={}, cue_term_candidates={})
         return self.translate([segment.model_copy(deep=True)], isolated, max_chars)
 
     def repair_duration(self, *, source_text, text_zh, available_seconds, target_units, fixed_terms, context, feedback):
@@ -739,6 +771,35 @@ class OmlxTranslate:
         # Transport/protocol failures keep their own execution classification.
         # Only validation after a complete chat response is a received but
         # unusable result; it must never claim that no POST was sent.
+        from yt2zh.contextual_terminology import conflicts, SENSES
+        senses = [key for key in terms.get("duration_senses", []) if key in SENSES]
+        compact = self.provider == "managed_mlx_text" and getattr(self.client, "role", None) == "translate"
+        if compact:
+            # Index-Translate follows source and constraint slots; a Homura
+            # syllable prompt makes this model copy already-Chinese input.
+            body = text_zh if getattr(self, "compact_reviewed_text", False) else source_text
+            from yt2zh.duration_semantics import compact_fact_constraints, retains_compact_cost
+            causal_tail, preserve_cost = compact_fact_constraints(source_text, text_zh)
+            if causal_tail:
+                # Translate only the preceding complete clause; its saved,
+                # unfinished connector belongs at the end of this same cue.
+                if body == text_zh:
+                    body = body[:body.rfind(causal_tail)].rstrip("，,。 ")
+                else:
+                    body = body[:body.lower().rfind("because")].rstrip(" ,.")
+            prompt = (
+                "请将以下口语文本翻译成简体中文，并且严格遵循所有约束要求。\n\n【源文】\n" + body
+                + "\n\n【约束要求】\n1. 【硬性要求】只用最精简、自然的短句配音。"
+                  "删掉语气词、重复的铺垫、插话和重复表达；每个不同的意思只说一次。"
+                  "保留事实、否定、条件、因果、未说完的句尾和提问。"
+                + f"\n2. 时间有限，最多约 {target_syllables} 个发音单位；表达完整即可，不用凑满。"
+                + "\n3. 保持以下术语、拼写和姓名：" + terms_lines + "\n" + protected_lines
+                + "\n" + "、".join(names) + "\n" + compression_structure_lines(source_text, text_zh)
+                + ("\n必须明确保留成本是否允许这样做的差异，不能泛化为程度提高。" if preserve_cost else "")
+                + "\n只输出本句译文。"
+            )
+        if senses:
+            prompt = "\n".join(SENSES[key].instruction for key in senses) + "\n" + prompt
         received = self._chat(
             "", prompt, model=self.rewrite_model, temperature=self.temperature,
         )
@@ -750,6 +811,12 @@ class OmlxTranslate:
             # the existing Chinese-content gate by itself.
             if not re.search(r"[\u3400-\u4dbf\u4e00-\u9fff]", result):
                 raise OmlxError(f"{self.service_name} 时长译文未返回中文句子，不能将音节统计用于配音")
+            if compact and causal_tail:
+                result = result.rstrip("，,。.!！…— ") + "，" + causal_tail + "……"
+            if compact and preserve_cost and not retains_compact_cost(result):
+                raise OmlxError(f"{self.service_name} 时长译文遗漏成本限定，保留当前译文")
+            if conflicts(senses, result):
+                raise OmlxError(f"{self.service_name} 时长译文与本句术语语义冲突，保留当前译文")
             _check_rewrite_kana(source_text, text_zh, result, self.service_name)
             result, restored_terms = _restore_fixed_term_spellings(result, matching_terms)
             result, restored = _restore_leading_frequency(text_zh, result, self.service_name)
@@ -761,7 +828,7 @@ class OmlxTranslate:
             # Chinese units are an estimate; allow a small control deviation.
             # Only subsequent synthesized samples establish the actual duration.
             estimated = estimate_zh_syllables(result)
-            if estimated > maximum_syllables or estimated < minimum_syllables:
+            if estimated > maximum_syllables or (not compact and estimated < minimum_syllables):
                 raise OmlxError(f"{self.service_name} 时长译文明显偏离目标音节预算，保留当前译文")
             if not re.search(r"[\u3400-\u4dbf\u4e00-\u9fff]", result):
                 raise OmlxError(f"{self.service_name} 时长译文未返回中文句子，不能将音节统计用于配音")
@@ -780,4 +847,6 @@ class OmlxTranslate:
                       else 'restored_fixed_term_spellings') if restored_terms else 'restored_saved_leading_frequency'
             return AuditedDurationText(result, DurationRewriteAudit(
                 received, result, restored, reason=reason, restored_terms=restored_terms))
+        if compact and causal_tail:
+            return AuditedDurationText(result, DurationRewriteAudit(received, result, reason="restored_saved_causal_tail"))
         return result

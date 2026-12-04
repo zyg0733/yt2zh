@@ -98,14 +98,14 @@ def main(argv=None):
         behavior = json.loads(behavior_path.read_text()) if behavior_path.exists() else {}
         checks.append(dict(name='swift_request_lifecycle_evidence', status='PASS' if code == 0
             and behavior.get('status') == 'PASS_REQUEST_BEHAVIOR_ONLY'
-            and behavior.get('source_identity') == identity and behavior.get('tests') == 364 else 'FAIL', tests=behavior.get('tests')))
+            and behavior.get('source_identity') == identity and behavior.get('tests') == 365 else 'FAIL', tests=behavior.get('tests')))
 
     if not args.quick:
         run('python_full', [sys.executable, str(ROOT / 'tools/run_tests.py'), '--full',
                            '--output', str(output / 'python-full')], timeout=1800)
         result_path = output / 'python-full/result.json'
         result = json.loads(result_path.read_text()) if result_path.exists() else {}
-        expected = dict(tests=4735, failures=0, errors=0, skipped=0)
+        expected = dict(tests=4747, failures=0, errors=0, skipped=0)
         checks.append(dict(name='python_full_counts', status='PASS' if result.get('status') == 'PASS'
             and result.get('totals') == expected else 'FAIL', totals=result.get('totals')))
     else:

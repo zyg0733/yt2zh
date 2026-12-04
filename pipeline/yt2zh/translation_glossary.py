@@ -63,5 +63,8 @@ def for_batch(terms: dict, source_lines: list[str]) -> dict:
     batch = dict(terms)
     if "manual_terms" in batch:
         batch["manual_terms"] = [item for item in batch["manual_terms"]
-                                 if any(term_in_text(item["en"], line) for line in source_lines)]
+                                 if any(term_in_text(item["en"], line)
+                                        or (item["en"].casefold() in {"token", "tokens"}
+                                            and re.search(r"\btokens?\b", line, re.I))
+                                        for line in source_lines)]
     return batch

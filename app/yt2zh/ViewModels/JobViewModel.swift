@@ -37,6 +37,7 @@ final class JobViewModel: ObservableObject, Identifiable {
     @Published private(set) var status: JobStatus
     /// 每个 pipeline 阶段的最新进度
     @Published private(set) var progress: [Stage: StageProgress] = [:]
+    @Published private(set) var inferenceActivity: NativeInferenceActivity?
     /// 日志环形缓冲（封顶 maxLogEntries 条）
     @Published private(set) var logs: [LogEntry] = []
     /// 任务完成后的产物（SSE "job" 事件）
@@ -500,6 +501,7 @@ final class JobViewModel: ObservableObject, Identifiable {
         streamTask?.cancel()
         streamTask = nil
         isStreamConnected = false
+        inferenceActivity = nil
     }
 
     private func streamLoop(generation: Int) async {
@@ -662,6 +664,9 @@ final class JobViewModel: ObservableObject, Identifiable {
         let wasTerminal = status.state.isTerminal
         let previousError = status.error
         status = newStatus
+        if newStatus.state != .running || newStatus.currentStage != inferenceActivity?.stage {
+            inferenceActivity = nil
+        }
         if !isAwaitingSourceReview || newStatus.sourceReviewCheckpoint?.token != sourceCheckpointStatus?.token {
             invalidateSourceCheckpoint()
         }
@@ -688,6 +693,9 @@ final class JobViewModel: ObservableObject, Identifiable {
         statusRevision += 1
         switch event {
         case .stage(let stage, let stageStatus, let preview):
+            if let activity = inferenceActivity, stage == activity.stage || stageStatus == .running {
+                inferenceActivity = nil
+            }
             if stage == .download {
                 if stageStatus == .running { status.sourcePreview = nil }
                 if stageStatus == .done, let preview { status.sourcePreview = preview }
@@ -706,9 +714,14 @@ final class JobViewModel: ObservableObject, Identifiable {
         case .progress(let stage, let done, let total, let message):
             progress[stage] = StageProgress(done: done, total: total, message: message)
             onJobDidChange?(self)
+        case .inference(let sample):
+            guard status.state == .running, status.currentStage == sample.stage,
+                  status.stageStatus(sample.stage) == .running else { return }
+            inferenceActivity = sample
         case .log(let level, let message):
             appendLocalLog(level: level, message: message)
         case .job(let state, let outputs, let kind, let checkpoint):
+            inferenceActivity = nil
             let wasTerminal = status.state.isTerminal
             status.state = state
             status.reviewCheckpointKind = kind; status.sourceReviewCheckpoint = checkpoint

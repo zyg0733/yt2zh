@@ -8,7 +8,7 @@ import stat
 
 GENERATION_STAGES = ("transcribe", "translate", "synthesize", "align", "mux")
 REFERENCE_PROCESSING_VERSION = 5
-TRANSLATION_PROCESSING_VERSION = 8
+TRANSLATION_PROCESSING_VERSION = 10
 USER_GLOSSARY_VERSION = 1
 TRANSCRIPTION_PROCESSING_VERSION = 6
 TTS_PROCESSING_VERSION = 5
@@ -171,6 +171,9 @@ def generation_fingerprint(job_dir: Path, stage: str, options=None) -> str | Non
     if stage in ("align", "mux") and not subtitle_only:
         rules["alignment"] = ALIGNMENT_PROCESSING_VERSION
         rules["alignment_placement"] = ALIGNMENT_PLACEMENT_VERSION
+        if all(options.services.roles.get(role) and options.services.profile(role).dialect == "managed_mlx_text"
+               for role in ("translate", "rewrite")):
+            rules["native_memory_adaptive_rewrite"] = 1
     forced_mode = getattr(options, "forced_alignment", None)
     if forced_mode == "source_and_dubbed" and not imported and not subtitle_only:
         rules["source_forced_alignment"] = 1

@@ -331,6 +331,7 @@ pipeline/yt2zh/capabilities.py
 pipeline/yt2zh/cli.py
 pipeline/yt2zh/cli_commands.py
 pipeline/yt2zh/context_coverage.py
+pipeline/yt2zh/contextual_terminology.py
 pipeline/yt2zh/diagnostics.py
 pipeline/yt2zh/duration_constraints.py
 pipeline/yt2zh/duration_prompt.py
@@ -351,6 +352,7 @@ pipeline/yt2zh/managed_text.py
 pipeline/yt2zh/media_inspection.py
 pipeline/yt2zh/media_manifest.py
 pipeline/yt2zh/model_discovery.py
+pipeline/yt2zh/native_rewrite_route.py
 pipeline/yt2zh/native_services.py
 pipeline/yt2zh/pcm_windows.py
 pipeline/yt2zh/providers.py
@@ -420,6 +422,7 @@ tools/build_retention.py
 tools/candidate_readiness.py
 tools/compiler_cache_retention.py
 tools/export_public_source.py
+tools/git-hooks/pre-commit
 tools/first_install/FirstInstallTests.swift
 tools/first_install/Host.swift
 tools/first_install/project.yml
@@ -442,7 +445,6 @@ tools/soak_runtime.py
 tools/source_manifest.py
 tools/stage_runtime.py
 tools/validate_macos.sh
-verifier/v10/acceptance_criteria.md
 verifier/v10/check_project.py
 verifier/v11/check_project.py
 verifier/v11/contract_smoke.swift

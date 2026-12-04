@@ -726,9 +726,28 @@ struct EngineUpdateOutcome: Sendable, Equatable {
     var message: String?
 }
 
+struct NativeInferenceActivity: Decodable, Sendable {
+    enum Phase: String, Decodable, Sendable { case loading, prefill, generate, complete, stopped }
+    struct Metrics: Decodable, Sendable {
+        let phase: Phase
+        let promptTokens, processedTokens, cachedTokens, generatedTokens: Int?
+        let tokensPerSecond: Double?
+        enum CodingKeys: String, CodingKey {
+            case phase, promptTokens = "prompt_tokens", processedTokens = "processed_tokens"
+            case cachedTokens = "cached_tokens", generatedTokens = "generated_tokens"
+            case tokensPerSecond = "tokens_per_second"
+        }
+    }
+    let stage: Stage
+    let role, model, requestID: String
+    let activity: Metrics
+    enum CodingKeys: String, CodingKey { case stage, role, model, requestID = "request_id", activity }
+}
+
 enum JobEvent: Sendable {
     case stage(stage: Stage, status: StageStatus, sourcePreview: JobSourcePreview? = nil)
     case progress(stage: Stage, done: Int, total: Int, message: String?)
+    case inference(NativeInferenceActivity)
     case log(level: LogLevel, message: String)
     case job(state: JobState, outputs: JobOutputs?, checkpointKind: ReviewCheckpointKind? = nil,
              sourceCheckpoint: SourceReviewCheckpointState? = nil)
@@ -741,6 +760,7 @@ extension JobEvent: Decodable {
     private enum EventType: String, Decodable {
         case stage = "stage"
         case progress = "progress"
+        case inference = "inference"
         case log = "log"
         case job = "job"
         case queue = "queue"
@@ -775,6 +795,8 @@ extension JobEvent: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = try c.decode(EventType.self, forKey: .type)
         switch type {
+        case .inference:
+            self = .inference(try NativeInferenceActivity(from: decoder))
         case .stage:
             let stage = try c.decode(Stage.self, forKey: .stage)
             let status = try c.decode(StageStatus.self, forKey: .status)

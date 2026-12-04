@@ -151,6 +151,7 @@ class JobRunner:
         self._lock = threading.Lock()
         self._progress_lock = threading.Lock()
         self._latest_progress: dict | None = None
+        self._latest_inference: dict | None = None
         # job.log 追加写专用锁（不能用 _lock：run() 全程持有它）
         self._log_lock = threading.Lock()
 
@@ -203,6 +204,7 @@ class JobRunner:
         runner._lock = threading.Lock()
         runner._progress_lock = threading.Lock()
         runner._latest_progress = None
+        runner._latest_inference = None
         runner._log_lock = threading.Lock()
         runner.status = JobStatus.model_validate(status_data)
         if runner.status.stages.get("download") == "done" or (job_dir / "01_source.presentation.json").exists():
@@ -282,12 +284,16 @@ class JobRunner:
 
     def emit(self, event: dict) -> None:
         with self._progress_lock:
-            if event.get("type") == "progress":
+            if event.get("type") in ("progress", "inference"):
                 stage = event.get("stage")
                 if self.status.state == "running" and self.status.current_stage == stage and self.status.stages.get(stage) == "running":
-                    self._latest_progress = dict(event)
+                    if event["type"] == "inference":
+                        self._latest_inference = dict(event)
+                    else:
+                        self._latest_progress = dict(event)
             elif event.get("type") in {"stage", "job"}:
                 self._latest_progress = None
+                self._latest_inference = None
         if event.get("type") == "log":
             self._append_log(event)
         for fn in list(self._listeners):
@@ -296,10 +302,10 @@ class JobRunner:
             except Exception:  # noqa: BLE001 - 监听器异常不影响任务
                 pass
 
-    def latest_progress_event(self) -> dict | None:
+    def latest_progress_event(self, *, inference=False) -> dict | None:
         """Reconnect snapshot only; observing progress never rewrites job.json."""
         with self._progress_lock:
-            event = self._latest_progress
+            event = self._latest_inference if inference else self._latest_progress
             stage = self.status.current_stage
             if self.status.state != "running" or self.status.stages.get(stage) != "running" or event is None or event.get("stage") != stage:
                 return None
@@ -743,23 +749,28 @@ class JobRunner:
                             and memory_preparation_needed()):
                         admission_prepare()
                         on_acquired()
-                    lease = (
-                        self.scheduler.acquire(
+                    def acquire_stage_memory(required, stage_models, bindings, **reservation):
+                        return self.scheduler.acquire(
                             job_id=self.job_id,
                             resource=resource,
                             is_canceled=self.is_canceled,
                             on_wait=on_wait,
                             on_acquired=on_acquired,
-                            memory_gb=memory_gb,
+                            memory_gb=required,
                             priority=self.options.priority,
-                            models=models,
-                            model_bindings=model_bindings,
+                            models=stage_models,
+                            model_bindings=bindings,
                             before_memory_admission=admission_prepare,
                             memory_preparation_needed=memory_preparation_needed,
+                            **reservation,
                         )
-                        if self.scheduler is not None
-                        else None
-                    )
+                    lease = None
+                    if self.scheduler is not None:
+                        if stage == "align" and resource == "inference":
+                            from yt2zh.native_rewrite_route import acquire
+                            lease = acquire(ctx, acquire_stage_memory, memory_gb, models, model_bindings)
+                        else:
+                            lease = acquire_stage_memory(memory_gb, models, model_bindings)
                     try:
                         if self.is_canceled():
                             raise JobCanceledError()

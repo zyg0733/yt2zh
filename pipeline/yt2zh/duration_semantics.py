@@ -40,6 +40,26 @@ _PREDICATE = r'(?:\b(?:can|could|may|might|must|should|will|would|we|they|you|i|
 _OPEN_IF = re.compile(r'\bif\b[^.!?]*?(?:—|…|\.{3}|-)\s*$', re.I)
 _CONDITION_ZH = re.compile(r'前提是|如果|假如|要是|倘若|若')
 
+# Source- and draft-grounded constraints for short translation. A trailing
+# "because it is..." cannot be rounded off into a complete statement when the
+# next spoken cue contains the reason. Economic feasibility is a comparison
+# dimension, not just emphasis ("more than ever").
+_OPEN_CAUSE = re.compile(r"\bbecause(?:\s+(?:it|that|this|they|we|you|he|she)(?:['’](?:s|re)|\s+(?:is|are|was|were))?)?[\s.?!…—-]*$", re.I)
+_SAVED_CAUSE = re.compile(r"(?:因为|由于)[^，。！？；,!?;]{0,8}[。.…—-]*$")
+_ECONOMIC = re.compile(r"\b(?:economical(?:ly)?|afford(?:able|ably|ability|ed)?|cost[- ]effective(?:ness)?|too expensive)\b", re.I)
+_COST_ZH = re.compile(r"成本|负担|划算|经济|便宜|昂贵|费用|价格|开销|出得起|付得起|付不起|太贵|省钱")
+
+
+def compact_fact_constraints(source, saved):
+    """Return only facts evidenced in both original and existing translation."""
+    tail = _SAVED_CAUSE.search(saved) if _OPEN_CAUSE.search(source) else None
+    has_cost = bool(_ECONOMIC.search(source) and _COST_ZH.search(saved))
+    return (tail.group().rstrip("。.…—-") if tail else "", has_cost)
+
+
+def retains_compact_cost(candidate):
+    return bool(_COST_ZH.search(candidate))
+
 
 def required_actions(source: str) -> tuple[Action, ...]:
     # Protect only explicit predicates in the complete main clause. Quoted
