@@ -76,42 +76,56 @@ final class FirstInstallTests: XCTestCase {
         let setupClose = app.buttons["setup.close"]
         if setupClose.waitForExistence(timeout: 2) { setupClose.click() }
         app.typeKey(",", modifierFlags: .command)
-        let change = app.buttons["models.translate.change"].firstMatch
+        let settings = app.windows["com_apple_SwiftUI_Settings_window"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        let controls = settings.descendants(matching: .any)
+        // A SwiftUI button styled as a link is exposed as AXLink on macOS.
+        let change = controls["models.translate.change"].firstMatch
         XCTAssertTrue(change.waitForExistence(timeout: 90))
 
-        app.buttons["models.system"].firstMatch.click()
-        let elements = app.descendants(matching: .any)
-        let stamp = elements["system.lastSample"].firstMatch
+        controls["models.system"].firstMatch.click()
+        // The modal identifiers only exist on the presented sheet. This works
+        // when AppKit represents the sheet as a child of its parent window.
+        let sheetControls = app.descendants(matching: .any)
+        let stamp = sheetControls["system.lastSample"].firstMatch
         XCTAssertTrue(stamp.waitForExistence(timeout: 15))
-        let live = elements["system.live"].firstMatch
+        let live = sheetControls["system.live"].firstMatch
         live.click()
-        let refresh = app.buttons["system.refresh"].firstMatch
+        let refresh = sheetControls["system.refresh"].firstMatch
         XCTAssertTrue(refresh.waitForExistence(timeout: 8))
         let paused = text(stamp)
         RunLoop.current.run(until: Date().addingTimeInterval(2.4))
         XCTAssertEqual(text(stamp), paused)
         refresh.click()
         until({ self.text(stamp) != paused })
+        let manual = text(stamp)
         live.click()
-        until({ !refresh.exists })
-        app.buttons["system.done"].click()
+        until({ !refresh.exists && self.text(stamp) != manual })
+        let done = sheetControls["system.done"].firstMatch
+        done.click()
+        until({ !done.exists })
         print("FIRST_INSTALL system_resources=sampled pause=true manual_refresh=true resume=true")
 
-        let path = elements["models.translate.path"].firstMatch
+        let path = controls["models.translate.path"].firstMatch
+        let close = sheetControls["models.choiceClose"].firstMatch
         for (candidate, rejected) in [("Index-Translate-9B", false),
                                       ("Index-Translate-9B-MLX-mxfp8", true),
                                       ("Index-Translate-9B-oQ4", false)] {
             change.click()
-            let button = app.buttons["models.choice." + candidate].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 10))
+            let button = sheetControls["models.choice." + candidate].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 15))
             button.click()
             if rejected {
-                XCTAssertTrue(elements["models.choiceError"].firstMatch.waitForExistence(timeout: 15))
-                app.buttons["models.choiceClose"].click()
+                XCTAssertTrue(sheetControls["models.choiceError"].firstMatch.waitForExistence(timeout: 15))
+                close.click()
             }
+            until({ !close.exists })
             let expected = rejected ? "Index-Translate-9B" : candidate
-            until({ path.exists && (path.label.hasSuffix("/" + expected) || path.title.hasSuffix("/" + expected)
-                || (path.value as? String)?.hasSuffix("/" + expected) == true) })
+            let name = settings.staticTexts.matching(NSPredicate(format:
+                "label == %@ OR value == %@ OR title == %@", expected, expected, expected)).firstMatch
+            until({ path.exists && (name.exists || path.label.hasSuffix("/" + expected)
+                || path.title.hasSuffix("/" + expected) || (path.value as? String)?.hasSuffix("/" + expected) == true) })
         }
         print("FIRST_INSTALL model_choices=2 invalid_preserved=true scope=structural_fixtures")
         quit(app)
