@@ -40,3 +40,7 @@ MLX-Serve 是可选的本机 HTTP 服务，通常在 `http://127.0.0.1:11234/v1`
 `native_models` 按实际请求角色、模型 ID 及权重 SHA-256 归集，包括本任务续跑或重新执行时发出的请求。任务还没有相关测量时，返回空数组。自动改用较小模型的缩译计入实际执行模型的 `rewrite` 角色。
 
 `requests` 统计已记录请求，`responses` 统计收到响应的请求，`failed` 和 `unresolved` 保留已知失败及待确认状态。配音达到输出上限可以同时计入收到响应和失败。`elapsed_ms` 是有测量的请求时长之和，包含本机模型准备，不含等待调度。文本请求另计输入、生成及复用的 token。首个 token 的平均等待时间通过 `first_token_total_ms / first_token_samples` 计算，仅使用确实收到首个生成事件的样本。可选的 `worker_peak_bytes` 是模型进程在这些请求期间报告的最高 MLX 分配高水位。请求级测量随任务保存在本机的 `request_attempts.json`，诊断导出省略模型身份和用量。
+
+### 可定位的原声分歧
+
+任务校对返回的句子可带 `asr_readings`。每项的 `selected` 是本次采用的原文读法，`alternate` 是另一种有声学依据的读法。配合 `ASR_CONTEXT_DISAGREEMENT` 的句子编号与时间可定位复听。没有分歧或尚无此项记录的旧任务可以省略该字段。

@@ -115,14 +115,18 @@ def test_segment_contract_example_round_trip():
     dumped = json.loads(seg.model_dump_json())
     for key, value in SEGMENT_JSON.items():
         assert dumped[key] == value, f"字段 {key} 不一致"
+    assert "asr_readings" not in dumped
+    alternatives = [{"selected": "routes", "alternate": "roots"}]
+    reviewed = Segment.model_validate({**SEGMENT_JSON, "asr_readings": alternatives})
+    assert json.loads(reviewed.model_dump_json())["asr_readings"] == alternatives
 
 
 def test_segment_and_options_field_names_v9():
-    """V8 explicitly adds provenance/rendered time fields; all V1 names remain."""
+    """Freeze field names including the optional alternatives from ASR review."""
     assert set(Segment.model_fields) == {
         "id", "start", "end", "text", "text_zh", "speaker", "words", "source_window",
         "tts_path", "tts_duration", "align_ratio", "align_action",
-        "tts_status", "quality_flags", "rendered_start", "rendered_end",
+        "tts_status", "quality_flags", "asr_readings", "rendered_start", "rendered_end",
     }
     assert set(JobOptions.model_fields) == {
         "quality", "separate_vocals", "clone_voice", "voice_ref_path", "voice_ref_text",
