@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -75,12 +76,20 @@ def inspect_model(model_path=None, *, role):
     if (not any(k.endswith("embed_tokens.weight") for k in tensors)
             or not any(".layers.0." in k for k in tensors)):
         raise ValueError("文本模型缺少词嵌入或解码器权重")
-    files = []
+    def measure(name):
+        info, _ = _read(folder / name, 16 * 1024**3 if name in weights else 64 * 1024**2)
+        return {"name": name, **info}
+
     for name in names:
         if name.endswith(".json") and name != "tokenizer.json":
             _object(folder / name)
-        info, _ = _read(folder / name, 16 * 1024**3 if name in weights else 64 * 1024**2)
-        files.append({"name": name, **info})
+    # At most two read buffers. Each file keeps the same full digest and
+    # descriptor/path identity checks, and map retains the original name order.
+    if len(weights) > 1:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            files = list(pool.map(measure, names))
+    else:
+        files = [measure(name) for name in names]
     if original != stamps():
         raise ValueError("文本模型在检查时变化，请重新检查")
     sha = hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

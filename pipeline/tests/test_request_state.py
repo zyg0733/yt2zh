@@ -718,3 +718,44 @@ def test_main_asr_prompt_change_rebuilds_completed_unbiased_reference_without_re
         assert (runner.job_dir / "01_source.wav").read_bytes() == source_before
     finally:
         manager.close()
+
+
+def test_local_model_history_is_measured_at_response_and_survives_reopen(tmp_path, monkeypatch):
+    from yt2zh import request_state
+    ticks = iter((10.0, 10.25, 11.0, 11.5))
+    monkeypatch.setattr(request_state.time, "monotonic", lambda: next(ticks))
+    journal = RequestJournal(tmp_path)
+    ident = {"model_id": "index-translate-9b", "weights_sha256": "1" * 64, "path": "/private/model"}
+    first = journal(_event(role="rewrite", native_model=ident))
+    journal(_event("sent", attempt_id=first))
+    journal(_event("received", attempt_id=first, native_usage={
+        "prompt_tokens": 50, "generated_tokens": 9, "cached_tokens": 12,
+        "first_token_ms": 51.4, "worker_peak_bytes": 1_241_000_000, "response": "private text"}))
+    journal.mark_attempt_completed(first)
+    audio = {"model_id": "qwen3-tts-base", "weights_sha256": "2" * 64}
+    key = digest("second independent request")
+    second = journal(_event(role="tts", request_key=key, native_model=audio, native_setup_ms=17))
+    journal(_event("sent", request_key=key, attempt_id=second))
+    journal(_event("unknown", request_key=key, attempt_id=second))
+    journal(_event("prepared", request_key=digest("external service")))
+    rows = RequestJournal(tmp_path).native_model_summary()
+    assert len(rows) == 2
+    text, sound = rows
+    assert (text["elapsed_ms"], text["first_token_total_ms"], text["first_token_samples"]) == (250, 51.4, 1)
+    assert (text["cached_tokens"], text["generated_tokens"], text["responses"], text["role"]) == (12, 9, 1, "rewrite")
+    assert (sound["elapsed_ms"], sound["responses"], sound["unresolved"]) == (517, 0, 1)
+    assert text["worker_peak_bytes"] == 1_241_000_000 and "worker_peak_bytes" not in sound
+    data = (tmp_path / JOURNAL_NAME).read_text()
+    assert "/private/model" not in data and "private text" not in data
+
+
+def test_unavailable_or_invalid_performance_data_never_changes_replay_or_exposes_text(tmp_path):
+    journal = RequestJournal(tmp_path)
+    ident = {"model_id": "/private/file", "weights_sha256": "c" * 64}
+    journal(_event(native_model=ident))
+    journal(_event("sent"))
+    journal(_event("received", native_usage={"prompt_tokens": 1000}))
+    assert RequestJournal(tmp_path).native_model_summary() == []
+    assert "/private/file" not in (tmp_path / JOURNAL_NAME).read_text()
+    with pytest.raises(RequestReplayBlocked):
+        RequestJournal(tmp_path)(_event())

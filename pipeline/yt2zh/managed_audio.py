@@ -233,6 +233,7 @@ class NativeAudioClient(OmlxClient):
             raise OmlxError('本机音频传输仅允许当前角色的明确推理请求')
         while not _CALL_LOCK.acquire(timeout=.05):self._check_cancel()
         try:
+            started = time.monotonic()
             self._check_cancel();self.validate_configuration()
             from yt2zh.managed_text import close_text_workers
             close_text_workers()
@@ -243,6 +244,9 @@ class NativeAudioClient(OmlxClient):
             actual=urllib.request.Request(endpoint+request.selector.removeprefix('/v1'),data=request.data,
                 headers={k:v for k,v in request.header_items() if k.lower() not in {'authorization','host'}},method='POST')
             actual.add_header('Authorization','Bearer '+token)
+            actual.native_model = {"model_id": self.binding.model_id,
+                                   "weights_sha256": self.binding.local_model_sha256}
+            actual.native_setup_ms = (time.monotonic() - started) * 1000
             if hasattr(request,'inference_input_hash'):actual.inference_input_hash=request.inference_input_hash
             return super()._open(actual,read_timeout=read_timeout,max_bytes=max_bytes)
         finally:_CALL_LOCK.release()

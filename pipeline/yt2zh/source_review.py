@@ -127,6 +127,9 @@ def load_effective_transcript(job_dir: Path) -> TranscriptArtifact:
     for row in rows:
         segment = originals[row['origin_ids'][0]].model_copy(deep=True)
         segment.id, segment.start, segment.end, segment.text = row['id'], row['start'], row['end'], row['text']
+        if row['changed']:
+            segment.asr_readings = []
+            segment.quality_flags = [flag for flag in segment.quality_flags if flag != 'ASR_CONTEXT_DISAGREEMENT']
         if row['changed'] or row['layout_changed']:
             segment.words = []
             segment.quality_flags = [flag for flag in segment.quality_flags if flag not in {

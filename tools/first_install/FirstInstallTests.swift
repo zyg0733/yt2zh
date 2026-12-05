@@ -71,6 +71,52 @@ final class FirstInstallTests: XCTestCase {
         quit(app)
     }
 
+    func testSystemAndChangingModelWeights() throws {
+        let app = try installedApp()
+        let setupClose = app.buttons["setup.close"]
+        if setupClose.waitForExistence(timeout: 2) { setupClose.click() }
+        app.typeKey(",", modifierFlags: .command)
+        let change = app.buttons["models.translate.change"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 90))
+
+        app.buttons["models.system"].firstMatch.click()
+        let elements = app.descendants(matching: .any)
+        let stamp = elements["system.lastSample"].firstMatch
+        XCTAssertTrue(stamp.waitForExistence(timeout: 15))
+        let live = elements["system.live"].firstMatch
+        live.click()
+        let refresh = app.buttons["system.refresh"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 8))
+        let paused = text(stamp)
+        RunLoop.current.run(until: Date().addingTimeInterval(2.4))
+        XCTAssertEqual(text(stamp), paused)
+        refresh.click()
+        until({ self.text(stamp) != paused })
+        live.click()
+        until({ !refresh.exists })
+        app.buttons["system.done"].click()
+        print("FIRST_INSTALL system_resources=sampled pause=true manual_refresh=true resume=true")
+
+        let path = elements["models.translate.path"].firstMatch
+        for (candidate, rejected) in [("Index-Translate-9B", false),
+                                      ("Index-Translate-9B-MLX-mxfp8", true),
+                                      ("Index-Translate-9B-oQ4", false)] {
+            change.click()
+            let button = app.buttons["models.choice." + candidate].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            button.click()
+            if rejected {
+                XCTAssertTrue(elements["models.choiceError"].firstMatch.waitForExistence(timeout: 15))
+                app.buttons["models.choiceClose"].click()
+            }
+            let expected = rejected ? "Index-Translate-9B" : candidate
+            until({ path.exists && (path.label.hasSuffix("/" + expected) || path.title.hasSuffix("/" + expected)
+                || (path.value as? String)?.hasSuffix("/" + expected) == true) })
+        }
+        print("FIRST_INSTALL model_choices=2 invalid_preserved=true scope=structural_fixtures")
+        quit(app)
+    }
+
     private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
         let detail = app.scrollViews["job.detailScroll"]
         let scroll = detail.exists ? detail : app.scrollViews.firstMatch

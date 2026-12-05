@@ -192,12 +192,17 @@ class LocalTextModel:
             raise TextWorkerError("TEXT_GENERATION_FAILED", "模型未生成可用正文")
         if report is not None:
             progress("complete", cached_tokens=reused, generated_tokens=last.generation_tokens)
+        usage = {"prompt_tokens": prompt_length, "completion_tokens": last.generation_tokens,
+                 "total_tokens": prompt_length + last.generation_tokens}
+        peak_gb = getattr(last, "peak_memory", None)
+        # MLX LM reports a process high-water mark in decimal GB.
+        if type(peak_gb) in (float, int) and math.isfinite(peak_gb) and 0 < peak_gb <= sys.maxsize / 1e9:
+            usage["worker_peak_bytes"] = round(peak_gb * 1e9)
         return {
             "object": "chat.completion", "model": self.model_id,
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                          "finish_reason": last.finish_reason}],
-            "usage": {"prompt_tokens": prompt_length, "completion_tokens": last.generation_tokens,
-                      "total_tokens": prompt_length + last.generation_tokens},
+            "usage": usage,
         }
 
 

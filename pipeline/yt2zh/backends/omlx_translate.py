@@ -479,6 +479,16 @@ class OmlxTranslate:
         self, segments: list[Segment], terms: dict, max_chars: int
     ) -> list[Segment]:
         terms_lines = _terms_lines(terms, self.service_name)
+        context = terms.get("context", {})
+        compact = self.provider == "managed_mlx_text" and "index-translate" in self.model.casefold()
+        if compact and terms_lines and _glossary_origin(terms, self.service_name) != "manual":
+            # Global automatic candidates are advisory. Sending unrelated pairs
+            # to every short request costs prefill and can bias later homonyms.
+            from yt2zh.translation_glossary import term_in_text
+            sources = [*(cue.text for cue in segments), *context.get("prev", []), *context.get("next", [])]
+            relevant = [term for term in terms["terms"]
+                        if any(term_in_text(term["en"], text) for text in sources)]
+            terms_lines = _terms_lines({"terms": relevant}, self.service_name)
         # Short-context extraction has the same provenance as layered extraction.
         # An automatic suggestion must not become a user-fixed expansion merely
         # because this clip did not need the layered context pipeline.
@@ -489,26 +499,51 @@ class OmlxTranslate:
             explicit = [term.model_dump() for term in canonical_glossary(terms.get("terms", []))]
         fixed_lines = _terms_lines({"terms": explicit}, self.service_name)
         suggested_lines = f"自动术语候选（供参考，不是固定译法）：\n{terms_lines}\n" if terms_lines and _glossary_origin(terms, self.service_name) != "manual" else ""
-        context = terms.get("context", {})
         prev_txt = " / ".join(context.get("prev", []))
         next_txt = " / ".join(context.get("next", []))
         local_txt = " / ".join(context.get("local_summaries", []))
         local_context = f"当前位置摘要（供参考，不输出）：{local_txt}\n" if local_txt else ""
-        numbered = "\n".join(f"{i}. {s.text}" for i, s in enumerate(segments, 1))
-        system = (
-            "逐句忠实翻译为简体中文口语，保留全部实义信息，删去无意义口头填充和同义重复。"
-            "完整事实、数字单位、逻辑限定和固定术语优先，初译不设必须达成的字数目标；后续另做时长精简。\n"
-            f"简洁表达可参考每句{max_chars}字；超过参考值时保留完整含义，不做摘要。\n"
-            "人工固定词表优先；自动术语只作参考，不借其展开原文缩写或补充对象。"
-            "品牌、产品和技术标识保留原始拼写与大小写，术语全文一致。技术修饰、动作、属性和程度须具体，不泛化。\n"
-            f"固定术语译法：\n{fixed_lines}\n"
-            f"{suggested_lines}"
-            f"上下文摘要（仅供参考，不代表全文覆盖，不输出）：{terms.get('summary') or '（无）'}\n"
-            f"{local_context}"
-            f"上文：{prev_txt or '（无）'}\n下文：{next_txt or '（无）'}\n"
-            "严格按编号逐行输出译文，每编号一行、数量与顺序一致，保留占位符。"
-            "片段即使是半句也独立翻译，禁止补成完整结论，禁止跨编号迁移内容。不要输出解释。"
-        )
+        texts = [segment.text for segment in segments]
+        if compact:
+            from yt2zh.duration_semantics import comparison_after_subject
+            previous_cues = context.get("prev", [])
+            first_prior = previous_cues[-1] if previous_cues else ""
+            texts = [comparison_after_subject(text, prior)
+                     for text, prior in zip(texts, [first_prior, *texts[:-1]])]
+        numbered = "\n".join(f"{index}. {text}" for index, text in enumerate(texts, 1))
+        if compact:
+            sections = [
+                f"简体中文口语，每句{max_chars}字仅供参考。按编号逐行译，半句仍独立，保留占位符和技术名原拼写。",
+                "固定译法优先；候选只供参考，不展开缩写。",
+            ]
+            if fixed_lines:
+                sections.append("固定译法：\n" + fixed_lines)
+            if suggested_lines:
+                sections.append(suggested_lines.rstrip())
+            if terms.get("summary"):
+                sections.append("全文参考：" + terms["summary"])
+            if local_txt:
+                sections.append("当前段落：" + local_txt)
+            if prev_txt:
+                sections.append("上文：" + prev_txt)
+            if next_txt:
+                sections.append("下文：" + next_txt)
+            system = "\n".join(sections)
+        else:
+            system = (
+                "逐句忠实翻译为简体中文口语，保留全部实义信息，删去无意义口头填充和同义重复。"
+                "完整事实、数字单位、逻辑限定和固定术语优先，初译不设必须达成的字数目标；后续另做时长精简。\n"
+                f"简洁表达可参考每句{max_chars}字；超过参考值时保留完整含义，不做摘要。\n"
+                "人工固定词表优先；自动术语只作参考，不借其展开原文缩写或补充对象。"
+                "品牌、产品和技术标识保留原始拼写与大小写，术语全文一致。技术修饰、动作、属性和程度须具体，不泛化。\n"
+                f"固定术语译法：\n{fixed_lines}\n"
+                f"{suggested_lines}"
+                f"上下文摘要（仅供参考，不代表全文覆盖，不输出）：{terms.get('summary') or '（无）'}\n"
+                f"{local_context}"
+                f"上文：{prev_txt or '（无）'}\n下文：{next_txt or '（无）'}\n"
+                "严格按编号逐行输出译文，每编号一行、数量与顺序一致，保留占位符。"
+                "片段即使是半句也独立翻译，禁止补成完整结论，禁止跨编号迁移内容。不要输出解释。"
+            )
         from yt2zh.translation_fidelity import FAITHFULNESS_RULES, fidelity_prompt_lines
         system += "\n" + FAITHFULNESS_RULES
         system += "\n逐句限定（只核对对应编号）：\n" + "\n".join(
@@ -777,8 +812,8 @@ class OmlxTranslate:
         if compact:
             # Index-Translate follows source and constraint slots; a Homura
             # syllable prompt makes this model copy already-Chinese input.
-            body = text_zh if getattr(self, "compact_reviewed_text", False) else source_text
-            from yt2zh.duration_semantics import compact_fact_constraints, retains_compact_cost
+            from yt2zh.duration_semantics import comparison_for_dubbing, compact_fact_constraints, retains_compact_cost
+            body = text_zh if getattr(self, "compact_reviewed_text", False) else comparison_for_dubbing(source_text, text_zh)
             causal_tail, preserve_cost = compact_fact_constraints(source_text, text_zh)
             if causal_tail:
                 # Translate only the preceding complete clause; its saved,

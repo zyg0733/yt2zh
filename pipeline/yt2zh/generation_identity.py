@@ -12,7 +12,7 @@ TRANSLATION_PROCESSING_VERSION = 10
 USER_GLOSSARY_VERSION = 1
 TRANSCRIPTION_PROCESSING_VERSION = 6
 TTS_PROCESSING_VERSION = 5
-ALIGNMENT_PROCESSING_VERSION = 22
+ALIGNMENT_PROCESSING_VERSION = 23
 # Complete-PCM placement is independent of accepted rewrite/TTS decisions.
 ALIGNMENT_PLACEMENT_VERSION = 1
 SUBTITLE_CUES_VERSION = 3
@@ -84,7 +84,7 @@ def asr_cache_fingerprint(job_dir: Path, options=None) -> str | None:
         # An explicit intro decision filters the published transcript; it does
         # not change any already received ASR input or known-text request.
         options = options.model_copy(update={"forced_alignment": None, "source_audio_head": None})
-    return generation_fingerprint(job_dir, "transcribe", options)
+    return generation_fingerprint(job_dir, "transcribe", options, raw_asr=True)
 
 
 @lru_cache(maxsize=128)
@@ -102,7 +102,16 @@ def _uses_layered_context(root: Path, transcript_sha: str, source_revision: str 
     return requires_layered_context(segments)
 
 
-def generation_fingerprint(job_dir: Path, stage: str, options=None) -> str | None:
+def translation_prompt_rule(services):
+    """Retain existing identities for providers whose prompts are unchanged."""
+    profile = services.profile("translate")
+    binding = services.roles.get("translate")
+    if binding and profile and profile.dialect == "managed_mlx_text" and "index-translate" in binding.model_id.casefold():
+        return {"translation": TRANSLATION_PROCESSING_VERSION, "native_index_prompt": 1}
+    return TRANSLATION_PROCESSING_VERSION
+
+
+def generation_fingerprint(job_dir: Path, stage: str, options=None, *, raw_asr: bool = False) -> str | None:
     if stage not in GENERATION_STAGES:
         return None
     options = options if options is not None else saved_options(job_dir)
@@ -128,6 +137,9 @@ def generation_fingerprint(job_dir: Path, stage: str, options=None) -> str | Non
             roles.remove("asr")
     else:
         settings = {"asr_max_chars": options.asr_max_chars, "separate_vocals": options.separate_vocals}
+        asr = options.services.profile("asr")
+        if not raw_asr and asr and asr.dialect == "managed_mlx_audio":
+            rules["native_asr_context_comparison"] = 1
     if not imported or (not subtitle_only and stage in {"align", "mux"}):
         # Imported cues bypass ASR. Original-audio passthrough still changes
         # the final mix. Recording an explicit absent tail also invalidates
@@ -137,7 +149,7 @@ def generation_fingerprint(job_dir: Path, stage: str, options=None) -> str | Non
         if options.source_audio_head is not None:
             settings["source_audio_head"] = options.source_audio_head.model_dump()
     if stage != "transcribe":
-        rules["translation_prompt"] = TRANSLATION_PROCESSING_VERSION
+        rules["translation_prompt"] = translation_prompt_rule(options.services)
         settings["translation_max_chars"] = options.translation_max_chars
         from yt2zh.source_review import current_source_identity
         source_revision = current_source_identity(job_dir)

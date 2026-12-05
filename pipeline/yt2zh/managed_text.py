@@ -194,6 +194,7 @@ class NativeTextClient(OmlxClient):
         from yt2zh.request_state import inference_activity_sink
         from yt2zh.schemas import NativeTextMetrics
         activity_sink = inference_activity_sink()
+        measure = bool(activity_sink or self.request_observer)
         request_id = secrets.token_hex(16)
         def emit_activity(metrics):
             if activity_sink:
@@ -201,23 +202,29 @@ class NativeTextClient(OmlxClient):
                 emit(dict(type="inference", stage=stage, request_id=request_id, role=operation_role,
                           model=model, activity=metrics))
         finished = None
+        first_token_ms = None
         def progress(value):
-            nonlocal finished
+            nonlocal finished, first_token_ms
             metrics = NativeTextMetrics.model_validate(value).model_dump(exclude_none=True)
             if metrics["phase"] == "complete":
                 finished = metrics
             elif metrics["phase"] in ("prefill", "generate"):
+                if metrics["phase"] == "generate" and metrics.get("generated_tokens", 0) > 0 and first_token_ms is None:
+                    first_token_ms = round((time.monotonic() - request_started) * 1000, 2)
                 emit_activity(metrics)
             else:
                 raise ValueError("文本模型进度阶段无效")
-        def observe(phase):
+        def observe(phase, **fields):
             if self.request_observer:
-                return self.request_observer(dict(metadata, phase=phase))
+                return self.request_observer(dict(metadata, phase=phase, **fields))
         self._check_cancel()
         while not _CALL_LOCK.acquire(timeout=.05):
             self._check_cancel()
         try:
-            attempt = observe("prepared")
+            # Excludes waiting for the native queue. Includes validation, a cold
+            # worker start and prefill until its first nonempty generation event.
+            request_started = time.monotonic()
+            attempt = observe("prepared", native_model={"model_id": model, "weights_sha256": self.binding.local_model_sha256})
             if attempt is not None:
                 metadata["attempt_id"] = attempt
             sent = False
@@ -231,13 +238,13 @@ class NativeTextClient(OmlxClient):
                     emit_activity({"phase": "loading"})
                 child = worker.start(self.role, deadline, self._check_cancel)
                 wire = json.dumps(dict(payload, id=request_id, cache_scope=self.cache_scope,
-                                       progress=bool(activity_sink)), separators=(",", ":"), allow_nan=False).encode() + b"\n"
+                                       progress=measure), separators=(",", ":"), allow_nan=False).encode() + b"\n"
                 self._check_cancel()
                 observe("sent")
                 sent = True
                 _write_message(child.stdin, wire, deadline, self._check_cancel)
                 reply = _read_message(child.stdout, deadline, self._check_cancel, request_id=request_id,
-                                      on_progress=progress if activity_sink else None)
+                                      on_progress=progress if measure else None)
                 if reply.get("ok") is False and isinstance(reply.get("error"), dict):
                     codes = {"TEXT_CONTEXT_LIMIT": "文本超过模型上下文，请缩短输入或调整输出预算",
                              "TEXT_REQUEST_INVALID": "本机文本请求的消息或参数无效",
@@ -263,7 +270,16 @@ class NativeTextClient(OmlxClient):
                     raise
                 raise OmlxError("本机文本请求超时或进程中断" if sent else "本机文本运行环境启动失败",
                                 execution_state=state, error_kind="TEXT_WORKER_FAILED") from None
-            observe("received")
+            usage = {name: finished[name] for name in ("prompt_tokens", "generated_tokens", "cached_tokens")
+                     if finished is not None and name in finished}
+            reported_usage = response.get("usage")
+            if isinstance(reported_usage, dict):
+                peak = reported_usage.pop("worker_peak_bytes", None)
+                if type(peak) is int and peak > 0:
+                    usage["worker_peak_bytes"] = peak
+            if first_token_ms is not None:
+                usage["first_token_ms"] = first_token_ms
+            observe("received", **({"native_usage": usage} if usage else {}))
             if finished is not None:
                 emit_activity(finished)
             return response

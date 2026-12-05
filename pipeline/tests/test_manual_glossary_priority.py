@@ -33,6 +33,21 @@ def automatic(terms):
             "glossary_validation": {"origin": "automatic", "version": 1}}
 
 
+def test_native_prompt_projects_global_hints_to_source_and_preserves_reviewed_constraints():
+    client = RecordingClient("1. 把泵转子交给 Rivet。")
+    client.provider = "managed_mlx_text"
+    backend = OmlxTranslate(model="index-translate-9b", client=client)
+    terms = automatic([{"en":"rotor", "zh":"转子"}, {"en":"valve", "zh":"阀门"}, {"en":"motors", "zh":"电动机"}])
+    terms.update(manual_terms=[{"en":"Rivet", "zh":"Rivet"}], summary="设备交接",
+                 context={"prev":["Open the valve."], "next":["Reset the gauge."]})
+    cue = Segment(id=4, start=0, end=2, text="Hand the pump rotor to Rivet.")
+    assert backend.translate([cue], terms, 12)[0].text_zh == "把泵转子交给 Rivet。"
+    prompt = client.requests[0]["messages"][0]["content"]
+    assert all(x in prompt for x in (cue.text, "rotor -> 转子", "Rivet -> Rivet", "设备交接",
+                                     "Open the valve.", "valve -> 阀门", "Reset the gauge.", "仅供参考", "占位符"))
+    assert "电动机" not in prompt
+
+
 def test_task_snapshot_separates_fixed_spelling_from_automatic_suggestions():
     from yt2zh.text_review import analyze_segment
     from yt2zh.translation_glossary import apply_manual_glossary, canonical_glossary, for_batch

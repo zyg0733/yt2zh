@@ -35,6 +35,7 @@ SEVERITIES = {
     'ALIGNMENT_PHRASE_TIMING':'warning',
     'ALIGNMENT_TIMESTAMP_PROJECTED':'warning',
     'ASR_LOCAL_RECOVERED':'warning',
+    'ASR_CONTEXT_DISAGREEMENT':'warning',
     'ALIGN_ESTIMATED_REFLOW':'warning',
     'ALIGN_WINDOW_REFLOW':'warning',
     'ALIGN_REWRITE_FAILED':'warning', 'ALIGN_REWRITTEN':'warning',

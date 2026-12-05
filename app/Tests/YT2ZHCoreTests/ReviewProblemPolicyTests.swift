@@ -169,6 +169,15 @@ final class ReviewProblemPolicyTests: XCTestCase {
         let issues = ReviewProblemPolicy.problems(draft: saved, saved: saved, evidence: nil, hasConflict: false)
         XCTAssertEqual(issues.map(\.id), ["source-evidence"])
     }
+    func testSourceDisagreementListsBothReadingsForReplay() {
+        let segment = ReviewSegment(id: 1, start: 5, end: 8, text: "A local reading", textZH: "原文", speaker: nil,
+            renderedTextZH: nil, sourceQualityFlags: ["ASR_CONTEXT_DISAGREEMENT"],
+            asrReadings: [ASRReading(selected: "and direct", alternate: "indirect")])
+        let problems = ReviewProblemPolicy.problems(draft: segment, saved: segment, evidence: nil, hasConflict: false)
+        XCTAssertEqual(problems.map(\.id), ["ASR_CONTEXT_DISAGREEMENT"])
+        XCTAssertTrue(problems[0].detail.contains("and direct"))
+        XCTAssertTrue(problems[0].detail.contains("indirect"))
+    }
     func testRecoveredASRQualityWarningHasSupportedReadableOutputContract() {
         let issue = OutputQualityIssue(code: "ASR_LOCAL_RECOVERED", severity: "warning", stage: "align",
             segmentID: 1, start: 10, end: 12)

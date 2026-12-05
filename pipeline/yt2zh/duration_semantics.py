@@ -57,6 +57,45 @@ def compact_fact_constraints(source, saved):
     return (tail.group().rstrip("。.…—-") if tail else "", has_cost)
 
 
+_PAST_COST_COMPARISON = re.compile(
+    r"\s+to (?:a |an )?(?:(?:much|far|substantially) )?(?:greater|larger|wider|higher) "
+    r"(?:degree|extent|scale|level) than (?:used to be|(?:was|were)(?: previously| once| formerly)?) "
+    r"(?:economical|affordable|cost[- ]effective)[.!]?$", re.I)
+
+
+def comparison_for_dubbing(source: str, saved: str) -> str:
+    """Express an explicit historical cost ceiling as two short predicates.
+
+    Short source windows can start with the bare causative left by the prior
+    subject. Only resolve its modality when the saved translation independently
+    supports it. User-edited Chinese never goes through this normalization.
+    """
+    if not _COST_ZH.search(saved):
+        return source
+    return _separate_past_limit(source, re.search(r"我们(?:得以|能够|可以|能)", saved) is not None)
+
+
+def comparison_after_subject(source: str, previous: str) -> str:
+    # A bare opening after a subordinate subject is a causative continuation.
+    # A freestanding invitation or quotation retains its own mood.
+    if not (re.match(r"^Let us ", source, re.I) and re.search(
+            r"\b(?:because|since)\s+(?:(?:the|these|those|our|their)\s+)?[a-z]+s[.,… ]*$", previous, re.I)):
+        return source
+    return _separate_past_limit(source, True)
+
+
+def _separate_past_limit(source: str, declarative: bool) -> str:
+    match = _PAST_COST_COMPARISON.search(source.strip())
+    if not match:
+        return source
+    clause = source.strip()[:match.start()]
+    if re.search(r"\b(?:not|never|if|unless|whether|might|couldn't|cannot)\b", clause, re.I):
+        return source
+    if declarative and re.match(r"^Let us ", clause, re.I):
+        clause = "We can " + clause[7:]
+    return clause + " on a larger scale. Previously, doing that much cost too much."
+
+
 def retains_compact_cost(candidate):
     return bool(_COST_ZH.search(candidate))
 

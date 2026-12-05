@@ -240,8 +240,11 @@ def split_segments(segments: list[Segment], max_chars: int) -> list[Segment]:
             split = [coarse] if preserve_sentence else split_by_max_chars(coarse, max_chars)
             for child in split:
                 child.source_window = seg.source_window.model_copy(deep=True) if seg.source_window else None
+                child.asr_readings = [r for r in seg.asr_readings if re.search(
+                    r"(?<!\w)" + re.escape(r.selected) + r"(?!\w)", child.text, re.I)]
                 for code in seg.quality_flags:
-                    quality.flag(child, code)
+                    if code != "ASR_CONTEXT_DISAGREEMENT" or child.asr_readings:
+                        quality.flag(child, code)
             out.extend(split)
     for i, seg in enumerate(out, start=1):
         seg.id = i
@@ -404,6 +407,9 @@ def group_estimated_window_segments(segments: list[Segment], max_chars: int) -> 
                 and "ASR_TIMING_ESTIMATED" in segment.quality_flags
                 and abs(previous.end - segment.start) <= 1e-6):
             previous.text, previous.end = combined, segment.end
+            for reading in segment.asr_readings:
+                if reading not in previous.asr_readings and len(previous.asr_readings) < 8:
+                    previous.asr_readings.append(reading)
             for code in segment.quality_flags:
                 quality.flag(previous, code)
         else:
@@ -712,6 +718,13 @@ def _windowed(ctx, source, plan, coarse, directory, binding):
         if coverage['coarse_token_coverage'] < .9 and coverage['largest_unmatched_coarse_token_run'] >= 12:
             coverage['status'] = 'insufficient_coarse_content_coverage_after_local_recovery'
     diagnostic = _window_diagnostic(plan, binding, rows, coverage, recoveries)
+    if raw and not coverage['status'].startswith('insufficient'):
+        from yt2zh.asr_consensus import recheck
+        entries = [entry for values in entries_by_parent.values() for entry in values]
+        checks = recheck(ctx, source, plan, directory, binding, coarse, entries, _recognize)
+        if checks:
+            raw, rows = _assemble_windows(entries)
+            diagnostic['context_audio_comparisons'] = checks
     review.atomic_json(directory / 'timing-summary.json', diagnostic)
     if not raw:
         raise StageError('ASR_FAILED', '所有局部音轨均未识别到文字，未生成伪字幕', 'transcribe')

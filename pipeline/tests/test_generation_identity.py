@@ -192,7 +192,7 @@ def test_alignment_policy_upgrade_invalidates_only_alignment_and_mux(tmp_path, m
     for stage in ("align", "mux"):
         generation_identity.generation_fingerprint(runner.job_dir, stage, runner.options)
         old = captured[stage]
-        assert old["rules"]["alignment"] == 22
+        assert old["rules"]["alignment"] == generation_identity.ALIGNMENT_PROCESSING_VERSION
         assert old["rules"]["translation_prompt"] == generation_identity.TRANSLATION_PROCESSING_VERSION
         if old_alignment is None:
             # Receipts made before the local filter-tail placement fix.

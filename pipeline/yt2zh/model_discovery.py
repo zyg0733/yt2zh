@@ -124,6 +124,25 @@ def candidates(role):
                     yield origin, path
 
 
+def installed_candidates(role):
+    """List known local packages cheaply. Full role and content validation happens on selection."""
+    result = []
+    for origin, path in candidates(role):
+        try:
+            if path.resolve(strict=True) != path or not stat.S_ISREG((path / "config.json").lstat().st_mode):
+                continue
+            if not any(item.is_file() and not item.is_symlink() for item in
+                       (path / "model.safetensors", path / "model.safetensors.index.json")):
+                continue
+            name = path.parent.parent.name if path.parent.name == "snapshots" else path.name
+            if name.startswith("models--"):
+                name = name.removeprefix("models--").replace("--", "/")
+            result.append({"origin": origin, "name": name, "path": str(path)})
+        except (OSError, RuntimeError):
+            continue
+    return result
+
+
 def find_installed(role, inspect):
     linked = False
     for origin, path in candidates(role):

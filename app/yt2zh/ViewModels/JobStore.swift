@@ -110,10 +110,38 @@ final class JobStore: ObservableObject {
         await task.value
     }
 
-    func selectModelDirectory(for role: InferenceRole, path: String?) async {
-        guard !DevelopmentTestSession.isRequested else { return }
+    private var pendingModelChoices: [InferenceRole: UUID] = [:]
+
+    func localModelCandidates(for role: InferenceRole) async throws -> [LocalModelCandidate] {
+        guard !DevelopmentTestSession.isRequested else { return [] }
+        let installed = try await withCurrentClient { try await $0.localModelCandidates(for: role) }
+        let known = Set(installed.map(\.path))
+        let recent = UserDefaults.standard.stringArray(forKey: "builtinModel.recent." + role.rawValue) ?? []
+        return installed + recent.prefix(4).compactMap { path in
+            guard !known.contains(path) else { return nil }
+            return LocalModelCandidate(name: URL(fileURLWithPath: path).lastPathComponent, origin: "最近使用", path: path)
+        }
+    }
+
+    func selectModelDirectory(for role: InferenceRole, path: String?) async throws {
+        guard !DevelopmentTestSession.isRequested else { throw CancellationError() }
+        let choice = UUID()
+        pendingModelChoices[role] = choice
+        defer { if pendingModelChoices[role] == choice { pendingModelChoices[role] = nil } }
+        let report = try await withCurrentClient { try await $0.inspectModel(role: role, modelPath: path) }
+        guard pendingModelChoices[role] == choice else { throw CancellationError() }
+        if path != nil && !report.usable {
+            throw SidecarError.underlying(report.error ?? "这个目录未通过该角色的模型检查。")
+        }
+        modelTasks.removeValue(forKey: role)?.cancel()
+        modelRequests[role] = nil
         UserDefaults.standard.set(path, forKey: "builtinModel.path." + role.rawValue)
-        await inspectLocalModel(role, refresh: true)
+        if let path {
+            let key = "builtinModel.recent." + role.rawValue
+            let recent = UserDefaults.standard.stringArray(forKey: key) ?? []
+            UserDefaults.standard.set(Array(([path] + recent.filter { $0 != path }).prefix(4)), forKey: key)
+        }
+        modelChecks[role] = .result(report)
     }
 
     private var bootstrapped = false

@@ -65,6 +65,12 @@ def test_worker_preserves_finish_reason_usage_and_removes_template_reasoning():
     assert response["choices"] == [{"index": 0, "message": {"role": "assistant", "content": "答案"},
                                      "finish_reason": "length"}]
     assert response["usage"] == {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}
+    streamed = list(model.stream())
+    model.stream = lambda *a, **kw: iter(streamed)
+    streamed[0].peak_memory = 1.25
+    assert model.complete(request_for())["usage"]["worker_peak_bytes"] == 1_250_000_000
+    streamed[0].peak_memory = float("nan")
+    assert "worker_peak_bytes" not in model.complete(request_for())["usage"]
     with pytest.raises(text_worker.TextWorkerError, match="可用正文"):
         model_for("隐藏", tail="<think>\n").complete(request_for())
 

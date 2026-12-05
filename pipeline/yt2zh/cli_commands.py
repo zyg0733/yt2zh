@@ -176,6 +176,7 @@ def result(runner):
     except (review.ReviewError, OSError, ValueError, TypeError):
         current={"state":"missing"}
     return {"job":state,"job_state":runner.status.state,"result_current":current["state"]=="current",
+            "native_models":runner.requests.native_model_summary(),
             "quality_status":report["status"],"export_permission":report["export_allowed"],
             "requires_acknowledgement":report["requires_acknowledgement"],
             "request_state":"unknown" if runner.status.error and runner.status.error.code=="REQUEST_RESULT_UNKNOWN" else "see_request_attempts"}

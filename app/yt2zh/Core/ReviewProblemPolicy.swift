@@ -80,6 +80,12 @@ enum ReviewProblemPolicy {
             case "ALIGN_REWRITTEN", "ALIGN_REWRITE_FAILED", "ALIGN_TRUNCATED", "ALIGN_PITCH_SHIFT":
                 detail = "核对实际配音文本、发声和时长；时长通过不代表内容正确。"
                 action = "对比试听"
+            case "ASR_CONTEXT_DISAGREEMENT":
+                let readings = (saved?.asrReadings ?? []).prefix(8).map {
+                    "采用「\($0.selected.prefix(65))」，另一读法「\($0.alternate.prefix(65))」"
+                }
+                detail = readings.isEmpty ? "两次识别对本句的用词有分歧。" : readings.joined(separator: "。")
+                action = "对照原声校对"
             case "ASR_LOCAL_RECOVERED":
                 detail = "此句来自异常窗口的局部恢复，请对照原声校对；恢复完成不代表全文识别准确。"
                 action = "试听原声并校对"

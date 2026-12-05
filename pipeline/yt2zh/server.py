@@ -505,6 +505,12 @@ def create_app(
         report = await asyncio.to_thread(inspect_alignment, req.model_path)
         return JSONResponse(report, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+    @app.get("/runtime/model-candidates/{role}", dependencies=[Depends(auth)])
+    async def local_model_candidates(role: Literal["asr", "translate", "rewrite", "tts"]):
+        from yt2zh.model_discovery import installed_candidates
+        rows = await asyncio.to_thread(installed_candidates, role)
+        return JSONResponse(rows, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
     @app.post("/audio/inspect", dependencies=[Depends(auth)])
     async def inspect_native_audio(req: AudioInspectRequest):
         from yt2zh.managed_audio import inspect_audio
@@ -615,8 +621,11 @@ def create_app(
         # Explicit user action only: no model load/unload, no guessed route calls.
         return await asyncio.to_thread(discover_capabilities, req.options)
 
-    def job_metrics(runner: JobRunner) -> dict:
-        return runner.telemetry.snapshot(dict(runner.status.stages), runner.status.state)
+    def job_metrics(runner: JobRunner, *, include_models: bool = False) -> dict:
+        metrics = runner.telemetry.snapshot(dict(runner.status.stages), runner.status.state)
+        if include_models:
+            metrics["native_models"] = runner.requests.native_model_summary()
+        return metrics
 
     def diagnostic_response(runners: list[JobRunner]) -> Response:
         runtime = manager.scheduler.snapshot()
@@ -843,7 +852,7 @@ def create_app(
             runner = manager.get(job_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="job not found")
-        return await asyncio.to_thread(job_metrics, runner)
+        return await asyncio.to_thread(job_metrics, runner, include_models=True)
 
     @app.get("/jobs/{job_id}/diagnostics", dependencies=[Depends(auth)])
     async def job_diagnostics(job_id: str):

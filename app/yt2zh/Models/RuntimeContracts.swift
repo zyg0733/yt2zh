@@ -62,6 +62,13 @@ struct RuntimeCapabilities: Codable, Sendable {
     }
 }
 
+struct LocalModelCandidate: Codable, Sendable, Identifiable {
+    var name: String
+    var origin: String
+    var path: String
+    var id: String { path }
+}
+
 struct JobMetrics: Codable, Sendable {
     struct ETA: Codable, Sendable {
         var status: String
@@ -77,6 +84,32 @@ struct JobMetrics: Codable, Sendable {
             case uncalibratedStages = "uncalibrated_stages"
         }
     }
+    struct NativeModelRun: Codable, Identifiable, Sendable {
+        var role: InferenceRole
+        var modelID: String
+        var weightsSHA256: String
+        var requests: Int
+        var responses: Int
+        var failed: Int
+        var unresolved: Int
+        var measuredRequests: Int
+        var elapsedMS: Double
+        var promptTokens: Int
+        var generatedTokens: Int
+        var cachedTokens: Int
+        var workerPeakBytes: UInt64?
+        var firstTokenSamples: Int
+        var firstTokenTotalMS: Double
+        var id: String { role.rawValue + "/" + modelID + "/" + weightsSHA256 }
+        enum CodingKeys: String, CodingKey {
+            case role, requests, responses, failed, unresolved
+            case modelID = "model_id", weightsSHA256 = "weights_sha256", measuredRequests = "measured_requests"
+            case elapsedMS = "elapsed_ms", promptTokens = "prompt_tokens", generatedTokens = "generated_tokens"
+            case workerPeakBytes = "worker_peak_bytes"
+            case cachedTokens = "cached_tokens", firstTokenSamples = "first_token_samples", firstTokenTotalMS = "first_token_total_ms"
+        }
+    }
+    var nativeModels: [NativeModelRun]?
     var queueSeconds: Double
     var executionSeconds: Double
     var mediaSeconds: Double?
@@ -84,7 +117,7 @@ struct JobMetrics: Codable, Sendable {
     var historyStatus: String
     var eta: ETA
     enum CodingKeys: String, CodingKey {
-        case eta
+        case eta, nativeModels = "native_models"
         case queueSeconds = "queue_seconds", executionSeconds = "execution_seconds"
         case mediaSeconds = "media_seconds", persistenceStatus = "persistence_status"
         case historyStatus = "history_status"

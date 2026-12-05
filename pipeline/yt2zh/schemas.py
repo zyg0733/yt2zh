@@ -132,6 +132,11 @@ class SourceAudioTail(BaseModel):
         return value
 
 
+class ASRReading(BaseModel):
+    selected: str = Field(min_length=1, max_length=65, pattern=r"^[A-Za-z]+(?: [A-Za-z]+)?$")
+    alternate: str = Field(min_length=1, max_length=65, pattern=r"^[A-Za-z]+(?: [A-Za-z]+)?$")
+
+
 class Segment(BaseModel):
     """转写/翻译/合成的最小单元。"""
 
@@ -143,6 +148,7 @@ class Segment(BaseModel):
     speaker: Optional[str] = None
     words: list[Word] = Field(default_factory=list)
     source_window: Optional[SourceWindow] = None
+    asr_readings: list[ASRReading] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
     tts_path: Optional[str] = None
     tts_duration: Optional[float] = None
     align_ratio: Optional[float] = None

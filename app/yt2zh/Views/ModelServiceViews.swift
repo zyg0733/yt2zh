@@ -90,11 +90,14 @@ extension InferenceRole {
 
 struct LocalModelCenter: View {
     @EnvironmentObject private var store: JobStore
+    @State private var showsSystem = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label("模型中心", systemImage: "cpu").font(.headline)
                 Spacer()
+                Button { showsSystem = true } label: { Label("系统状态", systemImage: "gauge.with.dots.needle.50percent") }
+                    .accessibilityIdentifier("models.system")
                 Button("检查全部") {
                     Task { for role in InferenceRole.allCases { await store.inspectLocalModel(role, refresh: true) } }
                 }
@@ -110,6 +113,7 @@ struct LocalModelCenter: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("models.center")
+        .sheet(isPresented: $showsSystem) { SystemStatusView() }
         .task(id: store.connectionIdentity) {
             guard canCheck else { return }
             for role in InferenceRole.allCases {
@@ -125,6 +129,9 @@ struct LocalModelRow: View {
     @EnvironmentObject private var store: JobStore
     let role: InferenceRole
     var showsRole = true
+    @State private var presentsChoice = false
+    @State private var directError: String?
+    @State private var choosing: Task<Void, Never>?
     private var check: JobStore.ModelCheck? { store.modelChecks[role] }
     private var title: String {
         switch check {
@@ -143,6 +150,15 @@ struct LocalModelRow: View {
         default: nil
         }
     }
+    private var selectedName: String {
+        guard let report = check?.report, report.usable, let path = report.modelPath else { return role.modelName }
+        let folder = URL(fileURLWithPath: path)
+        if folder.deletingLastPathComponent().lastPathComponent == "snapshots" {
+            return folder.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+                .replacingOccurrences(of: "models--", with: "").replacingOccurrences(of: "--", with: "/")
+        }
+        return folder.lastPathComponent
+    }
     private var canCheck: Bool { store.client != nil }
     private var page: URL { URL(string: "https://huggingface.co/" + role.downloadRepository)! }
     var body: some View {
@@ -153,18 +169,17 @@ struct LocalModelRow: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     if showsRole { Text(role.displayName).fontWeight(.medium) }
-                    Text(role.modelName).font(showsRole ? .caption : .callout)
+                    Text(selectedName).font(showsRole ? .caption : .callout).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(showsRole ? .secondary : .primary)
                 }
                 Spacer(minLength: 4)
-                if check == .checking { ProgressView().controlSize(.small) }
+                if check == .checking || choosing != nil { ProgressView().controlSize(.small) }
                 Text(title).font(.caption.weight(.medium))
                     .foregroundStyle(check?.report?.usable == true ? Color.green : (issue == nil ? Color.secondary : Color.orange))
                     .accessibilityIdentifier("models.\(role.rawValue).status")
                 Menu {
                     Button("重新检查") { Task { await store.inspectLocalModel(role, refresh: true) } }
-                    Button("选择模型目录…", action: chooseDirectory).disabled(DevelopmentTestSession.isRequested)
-                    Button("恢复自动查找") { Task { await store.selectModelDirectory(for: role, path: nil) } }.disabled(DevelopmentTestSession.isRequested)
+                    Button("更换本机模型…") { presentsChoice = true }.disabled(DevelopmentTestSession.isRequested)
                     Divider()
                     Link("Hugging Face 模型页面", destination: page).disabled(DevelopmentTestSession.isRequested)
                 } label: {
@@ -175,10 +190,15 @@ struct LocalModelRow: View {
                 .accessibilityIdentifier("models.\(role.rawValue).actions")
                 .disabled(!canCheck)
             }
+            if let directError { Text(directError).font(.caption).foregroundStyle(.orange) }
             if let report = check?.report, report.usable, let path = report.modelPath {
+                Button("更换模型…") { presentsChoice = true }.buttonStyle(.link)
+                    .accessibilityIdentifier("models.\(role.rawValue).change")
+                    .disabled(!canCheck || DevelopmentTestSession.isRequested)
                 Text((report.installationSource.map { $0 + " · " } ?? "") + path)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     .help(path).textSelection(.enabled)
+                    .accessibilityIdentifier("models.\(role.rawValue).path")
             } else if let issue {
                 Text(issue).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if check?.report?.issue == "model_files" {
@@ -190,6 +210,8 @@ struct LocalModelRow: View {
                 }
             }
         }
+        .sheet(isPresented: $presentsChoice) { LocalModelChoiceView(role: role) }
+        .onDisappear { choosing?.cancel() }
     }
     private func chooseDirectory() {
         guard canCheck, !DevelopmentTestSession.isRequested else { return }
@@ -198,7 +220,103 @@ struct LocalModelRow: View {
         panel.prompt = "使用此目录"
         panel.message = "选择 \(role.modelName) 的完整模型目录。"
         if panel.runModal() == .OK, let url = panel.url {
-            Task { await store.selectModelDirectory(for: role, path: url.path) }
+            choosing?.cancel()
+            directError = nil
+            choosing = Task {
+                do { try await store.selectModelDirectory(for: role, path: url.path) }
+                catch { if !Task.isCancelled { directError = error.localizedDescription } }
+                if !Task.isCancelled { choosing = nil }
+            }
+        }
+    }
+}
+
+private struct LocalModelChoiceView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: JobStore
+    let role: InferenceRole
+    @State private var choices: [LocalModelCandidate] = []
+    @State private var loading = true
+    @State private var applying: Task<Void, Never>?
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("更换\(role.displayName)模型").font(.title2.weight(.semibold))
+            Text("可选择 \(role.modelName) 的兼容本地权重。检查通过后用于新任务，已有任务继续使用创建时的权重。")
+                .font(.callout).foregroundStyle(.secondary)
+            if loading {
+                ProgressView("正在查找本机权重…").controlSize(.small)
+            } else if choices.isEmpty {
+                Text("已知模型目录中没有候选，可以手动选择权重目录。").foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(choices) { candidate in
+                            Button { choose(candidate.path) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "shippingbox").foregroundStyle(.secondary)
+                                    VStack(alignment: .leading) {
+                                        Text(candidate.name).lineLimit(1).truncationMode(.middle)
+                                        Text(candidate.origin + " · " + (candidate.path as NSString).abbreviatingWithTildeInPath)
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                    }
+                                    Spacer()
+                                    if candidate.path == store.modelChecks[role]?.report?.modelPath {
+                                        Image(systemName: "checkmark").accessibilityLabel("当前使用")
+                                    }
+                                }
+                                .padding(6)
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(candidate.path).disabled(applying != nil)
+                                .accessibilityIdentifier("models.choice." + candidate.name)
+                        }
+                    }
+                }
+                .frame(height: min(164, CGFloat(choices.count) * 48))
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled).accessibilityIdentifier("models.choiceError") }
+            if applying != nil { ProgressView("正在检查权重和分词器…").controlSize(.small) }
+            Divider()
+            HStack {
+                Button("选择其他目录…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.allowsMultipleSelection = false
+                    panel.prompt = "检查并使用"
+                    if panel.runModal() == .OK, let path = panel.url?.path { choose(path) }
+                }
+                .disabled(applying != nil)
+                Button("自动查找") { choose(nil) }.disabled(applying != nil)
+                Spacer()
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("models.choiceClose")
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task(id: store.connectionIdentity) {
+            loading = true
+            do {
+                let found = try await store.localModelCandidates(for: role)
+                try Task.checkCancellation()
+                choices = found
+                error = nil
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            if !Task.isCancelled { loading = false }
+        }
+        .onDisappear { applying?.cancel() }
+    }
+
+    private func choose(_ path: String?) {
+        guard applying == nil else { return }
+        error = nil
+        applying = Task {
+            defer { applying = nil }
+            do {
+                try await store.selectModelDirectory(for: role, path: path)
+                if !Task.isCancelled { dismiss() }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
 }

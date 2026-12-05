@@ -424,7 +424,8 @@ def get_review(job_dir: Path, job_state: str = "done") -> dict:
                  "text":seg["text"], "text_zh":seg.get("text_zh") or "",
                  "speaker":seg.get("speaker"),
                  "source_quality_flags": [flag for flag in seg.get("quality_flags", [])
-                                          if flag in {"ASR_TIMING_ESTIMATED", "ASR_LOCAL_RECOVERED"}],
+                                          if flag in {"ASR_TIMING_ESTIMATED", "ASR_LOCAL_RECOVERED", "ASR_CONTEXT_DISAGREEMENT"}],
+                 **({"asr_readings": seg["asr_readings"]} if seg.get("asr_readings") else {}),
                  "timing_evidence": timing.get(seg["id"]),
                  "duration_review": durations.get(seg["id"]),
                  "text_review": analyze_segment(seg["text"], seg.get("text_zh") or "", document.get("terms")),

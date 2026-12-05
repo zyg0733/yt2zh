@@ -290,6 +290,8 @@ class OmlxClient:
                         request.selector, self.request_role, digest]
             key = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
             metadata = dict(role=self.request_role, input_hash=digest, config_hash=config, request_key=key)
+            if self.provider == "native_mlx_audio" and hasattr(request, "native_model"):
+                metadata.update(native_model=request.native_model, native_setup_ms=request.native_setup_ms)
 
         def observe(phase, **details):
             nonlocal attempt_id

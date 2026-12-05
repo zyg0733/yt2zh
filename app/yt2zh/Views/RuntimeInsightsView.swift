@@ -171,6 +171,8 @@ struct RuntimeInsightsView: View {
     @EnvironmentObject private var store: JobStore
     @ObservedObject var job: JobViewModel
     @State private var metrics: JobMetrics?
+    @State private var sampledJob: String?
+    @State private var sampledConnection: UUID?
     @State private var error: String?
     @State private var exportHint: String?
     @State private var exporting = false
@@ -184,11 +186,42 @@ struct RuntimeInsightsView: View {
                     Button(exporting ? "导出中…" : "导出诊断包") { Task { await export() } }
                         .disabled(exporting || !store.sidecarState.isRunning)
                 }
-                if let metrics {
+                if sampledJob == job.id, sampledConnection == store.connectionIdentity, let metrics {
                     HStack(spacing: 24) {
                         LabeledContent("本次执行", value: duration(metrics.executionSeconds))
                         LabeledContent("本次排队", value: duration(metrics.queueSeconds))
                     }.monospacedDigit()
+                    if let rows = metrics.nativeModels, !rows.isEmpty {
+                        DisclosureGroup("本任务的内置模型（\(rows.count)）") {
+                            VStack(alignment: .leading, spacing: 9) {
+                                ForEach(rows) { row in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Label("\(row.role.displayName) · \(row.modelID)", systemImage: row.role.symbol)
+                                            .font(.callout.weight(.medium))
+                                        Text("权重 \(row.weightsSHA256.prefix(12))").font(.caption.monospaced())
+                                            .help(row.weightsSHA256).textSelection(.enabled)
+                                        Text("请求 \(row.requests) · 已返回 \(row.responses) · 失败 \(row.failed) · 待确定 \(row.unresolved)")
+                                        if row.measuredRequests > 0 {
+                                            Text("\(row.measuredRequests) 次计时 · 累计 \(duration(row.elapsedMS / 1000))")
+                                        }
+                                        if let bytes = row.workerPeakBytes {
+                                            Text(String(format: "MLX 进程峰值 %.2f GiB", Double(bytes) / 1_073_741_824))
+                                        }
+                                        if row.role == .translate || row.role == .rewrite {
+                                            Text("输入 \(row.promptTokens) · 生成 \(row.generatedTokens) · 复用 \(row.cachedTokens) token")
+                                            if row.firstTokenSamples > 0 {
+                                                Text(String(format: "平均首 token %.2f 秒（%d 次）",
+                                                            row.firstTokenTotalMS / Double(row.firstTokenSamples) / 1000,
+                                                            row.firstTokenSamples))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                        }.accessibilityIdentifier("metrics.nativeModels")
+                    }
                     Text(etaText(metrics.eta)).font(.callout)
                     Text("预计时间不包含未来排队；至少 3 次相似配置成功运行才开始估算。Mock 与真实模型样本隔离。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -203,7 +236,7 @@ struct RuntimeInsightsView: View {
                 if let exportHint { Text(exportHint).font(.caption).foregroundStyle(.secondary) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
         }
-        .task(id: "\(job.id)-\(job.status.state.rawValue)") {
+        .task(id: "\(job.id)-\(job.status.state.rawValue)-\(store.connectionIdentity?.uuidString ?? "")") {
             repeat {
                 await refresh()
                 if job.status.state.isIdle { break }
@@ -230,8 +263,10 @@ struct RuntimeInsightsView: View {
     private func refresh() async {
         guard let client = store.client else { return }
         do {
-            let response = try await client.jobMetrics(id: job.id)
-            guard !Task.isCancelled else { return }
+            let currentJob = job.id
+            let response = try await client.jobMetrics(id: currentJob)
+            guard !Task.isCancelled, currentJob == job.id, client.connectionID == store.connectionIdentity else { return }
+            sampledJob = currentJob; sampledConnection = client.connectionID
             metrics = response; error = nil
         } catch { if !Task.isCancelled { self.error = "运行数据读取失败：\(error.localizedDescription)" } }
     }

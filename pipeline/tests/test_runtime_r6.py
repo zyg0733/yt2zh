@@ -105,7 +105,8 @@ def test_diagnostics_allowlist_excludes_injected_secrets_and_future_fields():
               "state": "failed", "stages": {"translate": "failed"},
               "error": {"code": secret, "message": secret}, "future": secret}
     runtime = {"models": secret, "memory": {"available_gb": 5, "future": secret}, "future": secret}
-    metrics = {"stages": {"translate": {"execution_seconds": 4, "profile": secret}}, "future": secret}
+    metrics = {"stages": {"translate": {"execution_seconds": 4, "profile": secret}}, "future": secret,
+               "native_models": [{"model_id": secret, "weights_sha256": secret}]}
     blob = build_bundle(runtime, [(status, metrics)])
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         all_text = "\n".join(z.read(n).decode() for n in z.namelist())

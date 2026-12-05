@@ -99,6 +99,25 @@ def seed_movie(folder):
             source="generated SMPTE bars and audio", requests=0, job_state=job["state"])
 
 
+def seed_model_choices():
+    # The disposable account was checked before installing. These tiny packages
+    # exercise role inspection and selection only. No tensor is used for inference.
+    root = HOME / "Library/Application Support/yt2zh/models"
+    root.mkdir(parents=True, exist_ok=True)
+    for index, name in enumerate(("Index-Translate-9B-oQ4", "Index-Translate-9B", "Index-Translate-9B-MLX-mxfp8")):
+        directory = root / name
+        directory.mkdir()
+        config = {"model_type": "qwen3_5", "architectures": ["Qwen3_5ForConditionalGeneration"]}
+        (directory / "config.json").write_text(json.dumps(config))
+        (directory / "tokenizer_config.json").write_text('{"chat_template":"{{ messages[0].content }}"}')
+        if index < 2:
+            (directory / "tokenizer.json").write_text('{"model":{"type":"BPE","vocab":{}}}')
+        tensors = {key: {"dtype": "I8", "shape": [1], "data_offsets": [i, i + 1]}
+                   for i, key in enumerate(("model.embed_tokens.weight", "model.layers.0.test.weight"))}
+        header = json.dumps(tensors).encode()
+        (directory / "model.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + bytes((index, index)))
+
+
 def verify():
     if not (RECEIPTS / "before-build.json").is_file():
         raise ValueError("Missing pre-build account check")
@@ -122,9 +141,12 @@ def verify_ui():
               "-maximum-test-execution-time-allowance", "420"]
     run(common + ["build-for-testing"])
     for name, method in (("guide", "testFirstLaunchWithNoModels"),
-                         ("playback", "testInstalledAppPlaysLocalMovieMuted")):
+                         ("playback", "testInstalledAppPlaysLocalMovieMuted"),
+                         ("models", "testSystemAndChangingModelWeights")):
         if name == "playback":
             seed_movie(directory)
+        if name == "models":
+            seed_model_choices()
         run(["/usr/bin/open", "-a", APP])
         cmd = common + ["test-without-building", "-only-testing:FirstInstallTests/FirstInstallTests/" + method,
                         "-resultBundlePath", directory / (name + ".xcresult")]
@@ -133,7 +155,7 @@ def verify_ui():
                               stderr=subprocess.STDOUT, text=True) as proc:
             for line in proc.stdout:
                 print(line, end="", flush=True)
-                match = re.search(r"FIRST_INSTALL ((?:role|manual_links|colored_samples|paused_seconds)=.*)$", line)
+                match = re.search(r"FIRST_INSTALL ((?:role|manual_links|colored_samples|paused_seconds|system_resources|model_choices)=.*)$", line)
                 if match:
                     markers.append(match[1].strip())
             code = proc.wait()

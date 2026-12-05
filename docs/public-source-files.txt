@@ -155,6 +155,7 @@ app/yt2zh/Views/SetupGuideView.swift
 app/yt2zh/Views/SourceReviewEditorView.swift
 app/yt2zh/Views/StartupDiagnosticsView.swift
 app/yt2zh/Views/StorageLibraryView.swift
+app/yt2zh/Views/SystemStatusView.swift
 app/yt2zh/Views/TranscriptionRecoveryView.swift
 app/yt2zh/Views/TranslationEditorView.swift
 app/yt2zh/Views/VoiceReferenceView.swift
@@ -309,6 +310,7 @@ pipeline/yt2zh/alignment_model.py
 pipeline/yt2zh/alignment_resolution.py
 pipeline/yt2zh/alignment_runtime_integrity.py
 pipeline/yt2zh/alignment_worker.py
+pipeline/yt2zh/asr_consensus.py
 pipeline/yt2zh/asr_local_recovery.py
 pipeline/yt2zh/audio_model.py
 pipeline/yt2zh/audio_worker.py
@@ -352,6 +354,7 @@ pipeline/yt2zh/managed_text.py
 pipeline/yt2zh/media_inspection.py
 pipeline/yt2zh/media_manifest.py
 pipeline/yt2zh/model_discovery.py
+pipeline/yt2zh/model_performance.py
 pipeline/yt2zh/native_rewrite_route.py
 pipeline/yt2zh/native_services.py
 pipeline/yt2zh/pcm_windows.py

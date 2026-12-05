@@ -15,9 +15,11 @@ from pathlib import Path
 import re
 import tempfile
 import threading
+import time
 import uuid
 
 from yt2zh.errors import StageError
+from yt2zh.model_performance import milliseconds, model_identity, model_totals, text_usage
 from yt2zh.schemas import utc_now_iso
 
 JOURNAL_NAME = "request_attempts.json"
@@ -115,7 +117,12 @@ class RequestJournal:
         self.path = Path(job_dir) / JOURNAL_NAME
         self._lock = threading.RLock()
         self._active: dict[str, str] = {}
+        self._native_starts: dict[str, float] = {}
         self._data = self._read()
+
+    def native_model_summary(self) -> list[dict]:
+        with self._lock:
+            return model_totals(self._data["attempts"])
 
     def _read(self) -> dict:
         if self.path.is_symlink() or self.path.parent.is_symlink():
@@ -198,6 +205,11 @@ class RequestJournal:
                        "role": role, "stage": stage, "operation_hash": operation_hash,
                        "input_hash": event["input_hash"], "config_hash": event["config_hash"],
                        "state": "prepared", "created_at": now, "updated_at": now}
+                model = model_identity(event.get("native_model"), role)
+                if model:
+                    row["native_model"] = model
+                    setup_ms = milliseconds(event.get("native_setup_ms")) or 0
+                    self._native_starts[row["attempt_id"]] = time.monotonic() - setup_ms / 1000
                 self._data["attempts"].append(row)
                 self._active[key] = row["attempt_id"]
                 self._save()
@@ -221,6 +233,14 @@ class RequestJournal:
                     raise StageError("REQUEST_STATE_INVALID", "配音终态只可随完整响应记录一次")
                 row["tts_finish_reason"] = event["tts_finish_reason"]
                 row["tts_finish_header_present"] = event["tts_finish_header_present"]
+            if phase in ("received", "not_sent", "rejected", "unknown") and "native_model" in row:
+                started = self._native_starts.pop(row["attempt_id"], None)
+                if started is not None:
+                    row["native_elapsed_ms"] = round(max(0, time.monotonic() - started) * 1000, 2)
+                    if phase == "received" and row["role"] in ("translate", "rewrite"):
+                        usage = text_usage(event.get("native_usage"))
+                        if usage:
+                            row["native_usage"] = usage
             row["state"] = phase
             row["updated_at"] = utc_now_iso()
             self._save()

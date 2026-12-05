@@ -150,6 +150,10 @@ for line in sys.stdin:
     data=json.loads(line)
     if sys.argv[2]=='eof':sys.exit(1)
     response={'id':data['id'],'ok':True,'response':{'model':model,'choices':[{'message':{'content':'你好。'}}]}}
+    if sys.argv[2]=='ok' and data['progress']:
+        response['response']['usage']={'completion_tokens':2,'worker_peak_bytes':12345}
+        for phase in ('generate','complete'):
+            print(json.dumps({'id':data['id'],'progress':dict(phase=phase,prompt_tokens=9,generated_tokens=2,cached_tokens=0)}),flush=True)
     if sys.argv[2]=='reject':response={'id':data['id'],'ok':False,'error':{'code':'TEXT_CONTEXT_LIMIT','message':'private text'}}
     print(json.dumps(response),flush=True)
 """
@@ -167,7 +171,15 @@ for line in sys.stdin:
     def run():
         return client.chat_completions([{"role":"user","content":"hello"}], client.binding.model_id)
     if mode == "ok":
-        assert run()["choices"][0]["message"]["content"] == "你好。"
+        result = run()
+        assert result["choices"][0]["message"]["content"] == "你好。"
+        assert result["usage"] == {"completion_tokens": 2}
+        assert seen[0]["native_model"] == {"model_id": client.binding.model_id,
+                                           "weights_sha256": client.binding.local_model_sha256}
+        usage = seen[2]["native_usage"]
+        assert usage["first_token_ms"] > 0
+        assert {k:v for k,v in usage.items() if k != "first_token_ms"} == {
+            "prompt_tokens": 9, "generated_tokens": 2, "cached_tokens": 0, "worker_peak_bytes": 12345}
         assert run()["model"] == client.binding.model_id and len(processes) == 1
         assert managed_audio.release_idle_native_workers() == 1
         assert processes[0].poll() is not None
@@ -314,3 +326,19 @@ def test_compact_duration_prompt_preserves_open_cause_cost_and_context_terms():
     rewriter._chat = lambda *args, **kwargs: "Foreign answer"
     with pytest.raises(OmlxError, match="中文句子"):
         rewriter.rewrite_for_duration("They left because it is.", "他们走了，因为这", 12, {})
+
+
+def test_cost_comparison_retains_past_limit_without_inventing_a_request():
+    from yt2zh.duration_semantics import comparison_for_dubbing
+    source = "Let us measure production to a far greater extent than was formerly affordable."
+    assert comparison_for_dubbing(source, "我们能够扩大检测范围，以前负担不起。").startswith(
+        "We can measure production on a larger scale.")
+    assert comparison_for_dubbing(source, "让我们扩大生产检测，过去成本太高。").startswith("Let us ")
+    for untouched in (source.replace("affordable", "possible"),
+                      source.replace("Let us", "We might"), source+" Is this right?"):
+        assert comparison_for_dubbing(untouched, "过去成本太高") == untouched
+    assert comparison_for_dubbing(source, "我们检测生产情况。") == source
+    from yt2zh.duration_semantics import comparison_after_subject
+    assert comparison_after_subject(source, "Costs have fallen because these instruments.").startswith("We can measure")
+    assert comparison_after_subject(source, "The speaker then said.").startswith("Let us ")
+    assert comparison_after_subject("Let us celebrate!", "Costs fell because the instruments.") == "Let us celebrate!"

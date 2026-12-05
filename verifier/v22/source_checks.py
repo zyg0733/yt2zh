@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import compiler_cache_retention as compiler_cache
 
 VERSION = "0.7.0"
-EXPECTED_TESTS = 4747
+EXPECTED_TESTS = 4753
 
 
 @compiler_cache.managed_entry

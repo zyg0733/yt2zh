@@ -9,7 +9,7 @@ import tempfile
 
 from yt2zh import review
 from yt2zh.errors import StageError
-from yt2zh.generation_identity import TRANSLATION_PROCESSING_VERSION
+from yt2zh.generation_identity import translation_prompt_rule
 from yt2zh.request_state import digest, request_scope, RequestReplayBlocked
 from yt2zh.schemas import Segment
 
@@ -106,7 +106,7 @@ class TranslationResponses:
 
     def obtain(self, kind, inputs, request, validate, check_inputs):
         check_inputs()
-        identity = dict(schema=1, rule=TRANSLATION_PROCESSING_VERSION, kind=kind,
+        identity = dict(schema=1, rule=translation_prompt_rule(self.ctx.options.services), kind=kind,
                         provider=self.ctx.options.services.role_fingerprint('translate'),
                         backend=f'{type(self.ctx.backends.translator).__module__}.{type(self.ctx.backends.translator).__qualname__}',
                         inputs=inputs)

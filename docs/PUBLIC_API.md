@@ -24,6 +24,8 @@ MLX-Serve 是可选的本机 HTTP 服务，通常在 `http://127.0.0.1:11234/v1`
 |---|---|
 | `POST /media/inspect` | 在创建任务前检查本地素材、时长、可用音视频轨及空间。 |
 | `POST /text/inspect`、`POST /audio/inspect`、`POST /alignment/inspect` | 检查指定角色的文件、运行环境及模型身份。 |
+| `GET /runtime/model-candidates/{role}` | 列出本机可选目录。选择时再检查该角色的权重与分词器，绑定通过校验的目录和指纹。 |
+| `GET /jobs/{id}/metrics` | 获取排队和阶段时间，以及本任务已观测的内置模型用量。 |
 | `POST /jobs`、`GET /jobs`、`GET /jobs/{id}` | 创建、列举或查看任务。可选的 `source_preview` 提供标题、时长和封面摘要。 |
 | `GET /jobs/{id}/cover/{digest}` | 获取该任务与摘要匹配的 JPEG。旧任务或缺图时可无可用封面。 |
 | `POST /jobs/{id}/source-preview/fill` | 用户为一个空闲的 YouTube 任务显式补全标题与封面。列表读取和播放均不会触发此操作。 |
@@ -31,3 +33,10 @@ MLX-Serve 是可选的本机 HTTP 服务，通常在 `http://127.0.0.1:11234/v1`
 | `POST /jobs/{id}/media/open` | 为播放打开本机媒体会话，退出时释放对应租约。 |
 
 处理完成、成品属于当前修订、质量检查通过，是三个独立状态。质量警告和未知请求会在校对、导出或恢复时保留。将来源 URL 或文件名保留为任务来源，标题与封面只用于展示。
+
+
+## 本机模型测量
+
+`native_models` 按实际请求角色、模型 ID 及权重 SHA-256 归集，包括本任务续跑或重新执行时发出的请求。任务还没有相关测量时，返回空数组。自动改用较小模型的缩译计入实际执行模型的 `rewrite` 角色。
+
+`requests` 统计已记录请求，`responses` 统计收到响应的请求，`failed` 和 `unresolved` 保留已知失败及待确认状态。配音达到输出上限可以同时计入收到响应和失败。`elapsed_ms` 是有测量的请求时长之和，包含本机模型准备，不含等待调度。文本请求另计输入、生成及复用的 token。首个 token 的平均等待时间通过 `first_token_total_ms / first_token_samples` 计算，仅使用确实收到首个生成事件的样本。可选的 `worker_peak_bytes` 是模型进程在这些请求期间报告的最高 MLX 分配高水位。请求级测量随任务保存在本机的 `request_attempts.json`，诊断导出省略模型身份和用量。

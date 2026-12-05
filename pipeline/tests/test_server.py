@@ -498,3 +498,24 @@ def test_source_preview_fill_canceled_changed_or_busy_job_keeps_original(client,
     record.symlink_to(runner.status_path)
     assert client.post(endpoint).status_code == 409
     assert record.is_symlink() and runner.status_path.read_bytes() == before
+
+
+def test_installed_model_choices_only_list_local_regular_packages(client, tmp_path, monkeypatch):
+    from yt2zh import model_discovery
+
+    complete = tmp_path / "variant-a"
+    partial = tmp_path / "variant-b"
+    linked = tmp_path / "variant-c"
+    for folder in (complete, partial, linked):
+        folder.mkdir()
+        (folder / "config.json").write_text("{}")
+    (complete / "model.safetensors").write_bytes(b"content deliberately not loaded for listing")
+    (linked / "model.safetensors").symlink_to(complete / "model.safetensors")
+    monkeypatch.setattr(model_discovery, "candidates", lambda role: [
+        ("oMLX", complete), ("LM Studio", partial), ("yt2zh", linked)])
+    endpoint = "/runtime/model-candidates/translate"
+    assert client.get(endpoint, headers=_auth_headers("invalid")).status_code == 401
+    assert client.get("/runtime/model-candidates/unknown").status_code == 422
+    response = client.get(endpoint)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert response.json() == [{"origin": "oMLX", "name": "variant-a", "path": str(complete)}]

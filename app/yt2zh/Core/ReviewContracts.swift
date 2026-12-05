@@ -280,6 +280,11 @@ struct ReviewDurationSuggestions: Codable, Sendable {
     }
 }
 
+struct ASRReading: Codable, Equatable, Sendable {
+    let selected: String
+    let alternate: String
+}
+
 struct ReviewSegment: Codable, Sendable, Equatable, Identifiable {
     let id: Int
     let start: Double
@@ -294,6 +299,7 @@ struct ReviewSegment: Codable, Sendable, Equatable, Identifiable {
     let renderedStart: Double?
     let renderedEnd: Double?
     let timingEvidence: ReviewTimingEvidence?
+    let asrReadings: [ASRReading]?
     let sourceQualityFlags: [String]?
     let textReview: ReviewTextAssessment?
     let durationReview: ReviewDurationAssessment?
@@ -303,6 +309,7 @@ struct ReviewSegment: Codable, Sendable, Equatable, Identifiable {
         case ttsDuration = "tts_duration", alignRatio = "align_ratio", qualityFlags = "quality_flags"
         case renderedStart = "rendered_start", renderedEnd = "rendered_end"
         case timingEvidence = "timing_evidence"
+        case asrReadings = "asr_readings"
         case sourceQualityFlags = "source_quality_flags"
         case textReview = "text_review"
         case durationReview = "duration_review"
@@ -311,13 +318,14 @@ struct ReviewSegment: Codable, Sendable, Equatable, Identifiable {
          speaker: String?, renderedTextZH: String?, ttsDuration: Double? = nil,
          alignRatio: Double? = nil, qualityFlags: [String]? = nil,
          renderedStart: Double? = nil, renderedEnd: Double? = nil,
-         timingEvidence: ReviewTimingEvidence? = nil, sourceQualityFlags: [String]? = nil,
+         timingEvidence: ReviewTimingEvidence? = nil, sourceQualityFlags: [String]? = nil, asrReadings: [ASRReading]? = nil,
          textReview: ReviewTextAssessment? = nil, durationReview: ReviewDurationAssessment? = nil) {
         self.id = id; self.start = start; self.end = end; self.text = text; self.textZH = textZH
         self.speaker = speaker; self.renderedTextZH = renderedTextZH
         self.ttsDuration = ttsDuration; self.alignRatio = alignRatio; self.qualityFlags = qualityFlags
         self.renderedStart = renderedStart; self.renderedEnd = renderedEnd
         self.timingEvidence = timingEvidence
+        self.asrReadings = asrReadings
         self.sourceQualityFlags = sourceQualityFlags
         self.textReview = textReview
         self.durationReview = durationReview
@@ -328,7 +336,7 @@ struct ReviewSegment: Codable, Sendable, Equatable, Identifiable {
     var hasSupportedSourceQualityFlags: Bool {
         guard let sourceQualityFlags else { return true }
         return sourceQualityFlags.count <= 64 && sourceQualityFlags.allSatisfy { code in
-            ["ASR_TIMING_ESTIMATED", "ASR_LOCAL_RECOVERED"].contains(code) && code.utf8.count <= 64
+            ["ASR_TIMING_ESTIMATED", "ASR_LOCAL_RECOVERED", "ASR_CONTEXT_DISAGREEMENT"].contains(code) && code.utf8.count <= 64
                 && code.utf8.allSatisfy { (65...90).contains($0) || (48...57).contains($0) || $0 == 95 }
         }
     }

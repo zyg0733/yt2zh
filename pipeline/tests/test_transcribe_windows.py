@@ -299,3 +299,35 @@ def test_all_public_split_paths_preserve_source_window(with_words):
     segment = Segment(id=1, start=50, end=60, text='First. Second.', words=words, source_window=window)
     for split in (transcribe.split_by_punctuation(segment), transcribe.split_by_max_chars(segment, 8), transcribe.split_segments([segment], 8)):
         assert all(child.source_window == window for child in split)
+
+
+def test_context_audio_corroboration_keeps_timing_and_divergent_readings():
+    from yt2zh.asr_consensus import proposals, apply_reading
+    segment = lambda text: Segment(id=1, start=0, end=6, text=text)
+    history = "Our sensors use local and direct checks. Local measurement is cheap. Direct measurement uses optics."
+    before = "We now compare local indirect measurement across the region."
+    after = "We now compare local and direct measurement across the region."
+    entries = [{"pieces": [segment(history)]}, {"pieces": [segment(before)]}]
+    full = [segment(history+" "+after)]
+    edits = proposals(full, entries)[1]
+    assert len(edits) == 1 and edits[0].corroborated_list
+    audit = apply_reading(entries[1], edits, [segment(before)])
+    result = entries[1]["pieces"][0]
+    assert result.text == after and result.start == 0 and result.end == 6 and not result.words
+    assert audit[0]["decision"] == "adopted_recurring_coordination"
+    assert result.quality_flags == ["ASR_CONTEXT_DISAGREEMENT"]
+    assert result.asr_readings[0].model_dump() == {"selected": "and direct", "alternate": "indirect"}
+    grouped = transcribe.split_segments([result], 240)
+    assert grouped[0].asr_readings == result.asr_readings
+    # A real earlier contrast forbids a language-only override; a further
+    # actual reading can still establish precise agreement on both anchors.
+    history += " We also record indirect measurement for comparison."
+    entries = [{"pieces": [segment(history)]}, {"pieces": [segment(before)]}]
+    edits = proposals([segment(history+" "+after)], entries)[1]
+    assert not edits[0].corroborated_list
+    previous = entries[1]["pieces"][0]
+    assert apply_reading(entries[1], edits, [previous])[0]["decision"] == "kept_window_reading"
+    assert entries[1]["pieces"][0].text == before
+    entries[1]["pieces"] = [previous]
+    assert apply_reading(entries[1], edits, [segment(after)])[0]["decision"] == "confirmed_by_context_audio"
+    assert entries[1]["pieces"][0].text == after and not entries[1]["pieces"][0].quality_flags

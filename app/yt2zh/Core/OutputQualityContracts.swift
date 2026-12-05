@@ -19,6 +19,7 @@ struct OutputQualityIssue: Codable, Sendable, Equatable {
         "ALIGNMENT_GROUPED_TOKENS": "部分短词按相邻词组定位，词组内不提供独立词时间",
         "ALIGNMENT_PHRASE_TIMING": "部分文字仅能定位到短语范围；整组高亮，未获得组内独立词时间",
         "ALIGNMENT_TIMESTAMP_PROJECTED": "模型时间网格略超音轨末端，时间已限制到实际音轨边界；音频未裁剪",
+        "ASR_CONTEXT_DISAGREEMENT": "同一原声在不同上下文有两种识别，请对照原音",
         "ASR_LOCAL_RECOVERED": "此句来自异常窗口的局部恢复，请对照原声校对",
         "ALIGN_ESTIMATED_REFLOW": "已按实际配音时长重排估算时间，不代表与原声精确同步",
         "ALIGN_WINDOW_REFLOW": "配音已限制在实际源音频窗口内，窗口内句界仍需校对",

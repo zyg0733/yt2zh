@@ -219,6 +219,10 @@ struct SidecarClient: Sendable {
         return try await inspectModel(role: role, modelPath: modelPath)
     }
 
+    func localModelCandidates(for role: InferenceRole) async throws -> [LocalModelCandidate] {
+        try await sendNoBody(path: "runtime/model-candidates/\(role.rawValue)", method: "GET", decode: [LocalModelCandidate].self)
+    }
+
     func inspectModel(role: InferenceRole, modelPath: String? = nil) async throws -> ManagedAudioInspection {
         let path = ManagedAudioConfiguration.supports(role) ? "audio/inspect" : "text/inspect"
         var request = makeRequest(path: path, method: "POST")
